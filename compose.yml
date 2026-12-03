@@ -1,0 +1,31 @@
+services:
+  web:
+    image: "${LOGOPS_IMAGE:?run ./init.sh first}"
+    build:
+      context: .
+      args:
+        NGINX_BASE_IMAGE: "${NGINX_BASE_IMAGE:?run ./init.sh first}"
+    pull_policy: never
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${WEB_PORT:?run ./init.sh first}:8080"
+    volumes:
+      - ./conf:/etc/logops/conf:ro
+      - ./data/logs:/srv/logops/logs:ro
+      - ./out:/srv/logops/report:ro
+    networks:
+      - logops
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 5s
+      timeout: 2s
+      retries: 5
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  logops:
+    driver: bridge

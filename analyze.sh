@@ -1,0 +1,175 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    printf '用法：%s --log 文件 --top 正整数 --out 目录\n' "${0##*/}"
+}
+
+usage_error() {
+    printf '参数错误：%s\n' "$1" >&2
+    usage >&2
+    exit 2
+}
+
+fail() {
+    printf '分析失败：%s\n' "$1" >&2
+    exit 1
+}
+
+log_file= top= output=
+while (($#)); do
+    case "$1" in
+        --help|-h) usage; exit 0 ;;
+        --log|--top|--out)
+            [[ $# -ge 2 && -n $2 && $2 != --* ]] || usage_error "$1 缺少值"
+            case "$1" in
+                --log) log_file=$2 ;;
+                --top) top=$2 ;;
+                --out) output=$2 ;;
+            esac
+            shift 2
+            ;;
+        *) usage_error "未知参数 $1" ;;
+    esac
+done
+[[ -n $log_file && -n $output && -n $top ]] || usage_error '需要 --log、--top 和 --out'
+[[ $top =~ ^0*[1-9][0-9]*$ ]] || usage_error '--top 必须为正整数'
+[[ -f $log_file && -r $log_file ]] || fail "无法读取日志 $log_file"
+
+mkdir -p -- "$output"
+exec 9<"$output"
+flock 9 || fail "无法锁定输出目录 $output"
+for name in report.md summary.csv; do
+    [[ ! -d "$output/$name" ]] || fail "$output/$name 是目录"
+    [[ ! $log_file -ef "$output/$name" ]] || fail '输入日志和输出文件相同'
+done
+
+work=$(mktemp -d -- "$output/.analyze.XXXXXXXX")
+cleanup() {
+    rm -f -- "$work/stats" "$work/urls" "$work/top" "$work/errors" "$work/report.md" "$work/summary.csv"
+    rmdir -- "$work"
+}
+trap cleanup EXIT
+trap 'fail "处理过程中出错（第 $LINENO 行）"' ERR
+export LC_ALL=C
+
+# Nginx combined 格式采用默认日志转义，字段中的双引号记录为 \x22。
+ANALYZE_STAGE=$work awk '
+    BEGIN {
+        OFS = "\t"
+        urls_file = ENVIRON["ANALYZE_STAGE"] "/urls"
+        error_file = ENVIRON["ANALYZE_STAGE"] "/errors"
+        printf "%s", "" > urls_file
+        print "error_5xx" > error_file
+    }
+    {
+        pieces = split($0, quoted, "\"")
+        split(quoted[1], header, /[[:space:]]+/)
+        suffix = quoted[3]
+        sub(/^[[:space:]]+/, "", suffix)
+        split(suffix, response, /[[:space:]]+/)
+        stamp = header[4]
+        status = response[1]
+        if (pieces < 3 || header[1] == "" ||
+            stamp !~ /^\[[0-9][0-9]\/[A-Za-z][A-Za-z][A-Za-z]\/[0-9][0-9][0-9][0-9]:([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$/ ||
+            header[5] !~ /^[+-][0-9][0-9][0-9][0-9]\]$/ || status !~ /^[0-9][0-9][0-9]$/) {
+            invalid++
+            next
+        }
+        total++
+        ip = header[1]
+        if (!(ip in ips)) {
+            ips[ip] = 1
+            unique++
+        }
+        codes[status]++
+        hours[substr(stamp, 14, 2) + 0]++
+        method = url = "-"
+        if (split(quoted[2], request, /[[:space:]]+/) >= 2 && request[1] != "" && request[2] != "") {
+            method = request[1]
+            url = request[2]
+            urls[url]++
+        }
+        if (status ~ /^5/) {
+            time = substr(stamp, 2) " " substr(header[5], 1, 5)
+            print "error_5xx", time, 1, ip, method, url, status > error_file
+        }
+    }
+    END {
+        print "total_requests", "总请求数", total + 0
+        print "unique_ips", "独立 IP 数", unique + 0
+        print "invalid_lines", "跳过的无效日志行", invalid + 0
+        print "status_code"
+        for (i = 0; i < 1000; i++) {
+            code = sprintf("%03d", i)
+            if (code in codes) print "status_code", code, codes[code]
+        }
+        print "hourly_requests"
+        for (i = 0; i < 24; i++) print "hourly_requests", sprintf("%02d:00", i), hours[i] + 0
+        for (url in urls) print urls[url], url > urls_file
+    }
+' < "$log_file" > "$work/stats"
+
+{
+    printf 'top_url\n'
+    sort -t $'\t' -k1,1nr -k2,2 -- "$work/urls" |
+        awk -F '\t' -v top="$top" 'BEGIN { OFS = "\t" } NR <= top { print "top_url", $2, $1 }'
+} > "$work/top"
+
+cat -- "$work/stats" "$work/top" "$work/errors" | ANALYZE_STAGE=$work awk -F '\t' '
+    function csv(text) {
+        if (text ~ /^[=+@-]/ && text != "-") text = "\047" text
+        gsub(/"/, "\"\"", text)
+        return "\"" text "\""
+    }
+    function md(text) {
+        gsub(/&/, "\\&amp;", text)
+        gsub(/</, "\\&lt;", text)
+        gsub(/>/, "\\&gt;", text)
+        gsub(/\|/, "\\&#124;", text)
+        gsub(/\[/, "\\&#91;", text)
+        gsub(/\]/, "\\&#93;", text)
+        gsub(/\140/, "\\&#96;", text)
+        gsub(/\\/, "\\&#92;", text)
+        return text
+    }
+    BEGIN {
+        csv_file = ENVIRON["ANALYZE_STAGE"] "/summary.csv"
+        print "metric,key,count,ip,method,url,status" > csv_file
+        print "# 访问日志分析\n\n## 请求概况\n\n| 指标 | 数量 |\n| --- | ---: |"
+        heading["status_code"] = "状态码分布"
+        heading["hourly_requests"] = "按小时请求量"
+        heading["top_url"] = "热门 URL"
+        heading["error_5xx"] = "5xx 错误明细"
+        column["status_code"] = "状态码"
+        column["hourly_requests"] = "日志当地时间"
+        column["top_url"] = "URL"
+    }
+    NF == 1 {
+        printf "\n## %s\n\n", heading[$1]
+        if ($1 == "error_5xx") {
+            print "| 时间 | IP | 方法 | URL | 状态码 |"
+            print "| --- | --- | --- | --- | --- |"
+        } else {
+            printf "| %s | 请求数 |\n| --- | ---: |\n", column[$1]
+        }
+        next
+    }
+    {
+        key = $2
+        if ($1 == "total_requests" || $1 == "unique_ips" || $1 == "invalid_lines") key = "all"
+        printf "%s,%s,%s,%s,%s,%s,%s\n", $1, csv(key), $3, csv($4), csv($5), csv($6), csv($7) > csv_file
+        if ($1 == "error_5xx") {
+            printf "| %s | %s | %s | %s | %s |\n", md($2), md($4), md($5), md($6), $7
+            errors++
+        } else {
+            printf "| %s | %s |\n", md($2), $3
+        }
+    }
+    END { if (!errors) print "| 无 | | | | |" }
+' > "$work/report.md"
+
+chmod 644 -- "$work/report.md" "$work/summary.csv"
+mv -fT -- "$work/report.md" "$output/report.md"
+mv -fT -- "$work/summary.csv" "$output/summary.csv"
+printf '已生成 %s/report.md 和 %s/summary.csv\n' "$output" "$output"

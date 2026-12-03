@@ -1,0 +1,4 @@
+/.env
+/.logops/
+/data/logs/
+/out/

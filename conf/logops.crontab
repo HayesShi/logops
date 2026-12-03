@@ -1,0 +1,6 @@
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# 安装到可运行 Docker 的用户 crontab；将 /opt/logops 替换为项目绝对路径。
+0 1 * * * /opt/logops/analyze.sh --log /opt/logops/data/logs/access.log --top 10 --out /opt/logops/out >>/opt/logops/out/cron.log 2>&1
+*/5 * * * * /opt/logops/check.sh >/dev/null
