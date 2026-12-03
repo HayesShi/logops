@@ -36,6 +36,8 @@ awk '$9 ~ /^5[0-9][0-9]$/ {n++} END {print n+0}' data/logs/access.log
 
 `conf/logops.crontab` 提供每日报告和每五分钟巡检两个任务。将模板中的 `/opt/logops` 替换为仓库实际绝对路径，把两条任务加入有 Docker 权限的用户的 `crontab -e`。
 
+设计和实测结果见[设计报告](docs/设计报告.md)。
+
 ## 分工表
 
 | 姓名 | 学号 | 角色 | 负责模块 |
