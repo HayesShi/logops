@@ -14,7 +14,7 @@ Logops 用 Bash 分析 Nginx Combined 格式的访问日志，用 Docker Compose
 
 初始化会生成 10 万行可复现的样例日志。访问部署脚本打印的地址，默认是 `http://127.0.0.1:8080/report/`。端口可在 `.env` 中修改，容器只向部署机器的本机地址发布端口。
 
-离线演示前，先在目标机缓存 `.env` 中 `NGINX_BASE_IMAGE` 指定的镜像。可联网时执行 `docker pull docker.io/library/nginx:1.28-alpine`，也可在联网机器用 `docker save` 导出，到目标机用 `docker load` 导入。首次部署会在目标机本地构建项目镜像。
+离线演示前，先在目标机缓存 `.env` 中 `NGINX_BASE_IMAGE` 指定的镜像。可联网时执行 `docker pull ghcr.io/nginx/nginx-unprivileged:1.28-alpine`，也可在联网机器用 `docker save` 导出，到目标机用 `docker load` 导入。首次部署会在目标机本地构建项目镜像。
 
 ## 演示顺序
 

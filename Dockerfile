@@ -1,4 +1,4 @@
-ARG NGINX_BASE_IMAGE=docker.io/library/nginx:1.28-alpine
+ARG NGINX_BASE_IMAGE=ghcr.io/nginx/nginx-unprivileged:1.28-alpine
 FROM ${NGINX_BASE_IMAGE}
 
 COPY conf/nginx.conf /etc/logops/nginx.conf
