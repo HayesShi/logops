@@ -64,6 +64,11 @@ trap 'exit 143' TERM
 
 "${compose[@]}" config > "$new_config"
 candidate=("${compose[@]}" -f "$new_config")
+base_image=$("${compose[@]}" config --environment | awk '/^NGINX_BASE_IMAGE=/ { sub(/^[^=]*=/, ""); print }')
+if [[ -z $base_image ]] || ! docker image inspect "$base_image" >/dev/null 2>&1; then
+    printf '本机没有基础镜像 %s，请先按 README 缓存镜像。\n' "$base_image" >&2
+    exit 1
+fi
 previous_container=$("${compose[@]}" ps --status running --quiet web)
 if [[ -n $previous_container ]]; then
     # 保存运行容器使用的镜像 ID，避免构建新镜像时覆盖旧标签。
@@ -76,7 +81,7 @@ if [[ -n $previous_container ]]; then
 fi
 
 stage=构建镜像
-"${candidate[@]}" build web
+DOCKER_BUILDKIT=0 COMPOSE_BAKE=false "${candidate[@]}" build web
 stage=启动服务并等待健康
 activated=1
 "${candidate[@]}" up "${start_args[@]}"
