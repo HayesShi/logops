@@ -16,7 +16,9 @@ fail() {
     exit 1
 }
 
-log_file= top= output=
+log_file=''
+top=''
+output=''
 while (($#)); do
     case "$1" in
         --help|-h) usage; exit 0 ;;
