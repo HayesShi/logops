@@ -43,10 +43,10 @@ Logops 用 Bash 分析 Nginx Combined 访问日志，生成浏览器报告、Mar
 6. 用 `docker inspect` 查看只读挂载。重启后再次访问报告，核对日志和报表仍可读取。
 
 ```bash
-./analyze.sh --log `data/logs/`access.log --top 10 --out out
-wc -l < `data/logs/`access.log
-awk '{print $1}' `data/logs/`access.log | sort -u | wc -l
-awk '$9 ~ /^5[0-9][0-9]$/ {n++} END {print n+0}' `data/logs/`access.log
+./analyze.sh --log data/logs/access.log --top 10 --out out
+wc -l < data/logs/access.log
+awk '{print $1}' data/logs/access.log | sort -u | wc -l
+awk '$9 ~ /^5[0-9][0-9]$/ {n++} END {print n+0}' data/logs/access.log
 ```
 
 ## 定时任务
