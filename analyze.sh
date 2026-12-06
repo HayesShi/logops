@@ -41,14 +41,14 @@ done
 mkdir -p -- "$output"
 exec 9<"$output"
 flock 9 || fail "无法锁定输出目录 $output"
-for name in report.md summary.csv; do
+for name in index.html report.md summary.csv; do
     [[ ! -d "$output/$name" ]] || fail "$output/$name 是目录"
     [[ ! $log_file -ef "$output/$name" ]] || fail '输入日志和输出文件相同'
 done
 
 work=$(mktemp -d -- "$output/.analyze.XXXXXXXX")
 cleanup() {
-    rm -f -- "$work/stats" "$work/urls" "$work/top" "$work/errors" "$work/report.md" "$work/summary.csv"
+    rm -f -- "$work/stats" "$work/urls" "$work/top" "$work/errors" "$work/report.md" "$work/summary.csv" "$work/index.html"
     rmdir -- "$work"
 }
 trap cleanup EXIT
@@ -171,7 +171,12 @@ cat -- "$work/stats" "$work/top" "$work/errors" | ANALYZE_STAGE=$work awk -F '\t
     END { if (!errors) print "| 无 | | | | |" }
 ' > "$work/report.md"
 
-chmod 644 -- "$work/report.md" "$work/summary.csv"
+web_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/web" && pwd)"
+LOGOPS_REPORT_SOURCE=${log_file##*/} LOGOPS_REPORT_CSS=$web_dir/report.css \
+    awk -F '\t' -f "$web_dir/report.awk" "$work/stats" "$work/top" "$work/errors" > "$work/index.html"
+
+chmod 644 -- "$work/report.md" "$work/summary.csv" "$work/index.html"
 mv -fT -- "$work/report.md" "$output/report.md"
 mv -fT -- "$work/summary.csv" "$output/summary.csv"
-printf '已生成 %s/report.md 和 %s/summary.csv\n' "$output" "$output"
+mv -fT -- "$work/index.html" "$output/index.html"
+printf '报告已生成：%s/index.html（另含 report.md 和 summary.csv）\n' "$output"

@@ -1,10 +1,12 @@
 # Logops 日志分析服务
 
-Logops 用 Bash 分析 Nginx Combined 格式的访问日志，用 Docker Compose 启动报告服务。演示环境为 Linux、Docker 和 Docker Compose v2，执行账户需能运行 `docker ps`。
+Logops 用 Bash 分析 Nginx Combined 访问日志，生成浏览器报告、Markdown 和 CSV。Docker Compose 运行 Nginx，在本机提供报告入口。
 
-## 启动
+## 快速开始
 
-在项目目录执行三条命令：
+适用环境为 Ubuntu 22.04、Docker 24 和 Compose v2。当前用户需能运行 `docker ps`。
+
+离线演示时先用 `docker load -i nginx-base.tar.gz` 导入随项目交付的镜像。联网环境可以执行 `docker pull ghcr.io/nginx/nginx-unprivileged:1.28-alpine`。
 
 ```bash
 ./init.sh
@@ -12,38 +14,49 @@ Logops 用 Bash 分析 Nginx Combined 格式的访问日志，用 Docker Compose
 ./check.sh
 ```
 
-初始化会生成 10 万行可复现的样例日志。访问部署脚本打印的地址，默认是 `http://127.0.0.1:8080/report/`。端口可在 `.env` 中修改，容器只向部署机器的本机地址发布端口。
+首次运行会生成 10 万行样例日志。打开部署命令打印的地址，默认是 `http://127.0.0.1:8080/report/`。端口在 `.env` 中配置。分析脚本也可以单独运行，运行后可直接打开 `out/index.html`。
 
-离线演示前，先在目标机缓存 `.env` 中 `NGINX_BASE_IMAGE` 指定的镜像。可联网时执行 `docker pull ghcr.io/nginx/nginx-unprivileged:1.28-alpine`，也可在联网机器用 `docker save` 导出，到目标机用 `docker load` 导入。首次部署会在目标机本地构建项目镜像。
+## 报告怎么读
 
-## 演示顺序
+| 文件 | 用途 |
+| --- | --- |
+| `out/index.html` | 先看有效请求、独立 IP 和 5xx 比例。下一屏按小时、URL 和状态码展开，5xx 表显示最先出现的 12 条 |
+| `out/report.md` | 适合放进 Git 仓库或交验，包含完整 5xx 明细 |
+| `out/summary.csv` | 可在 Excel 中打开，包含六类指标与完整明细。筛选 `metric` 列的 `error_5xx` 可单独查看 5xx 请求 |
 
-1. 克隆仓库，展示 `git log --oneline` 和根目录文件。
-2. 连跑两次 `./init.sh`，确认第二次跳过已有 `.env` 和日志。
-3. 执行下方命令，打开两个报告文件，用 `wc -l`、`awk` 或 `sort -u` 核对三项指标。
-4. 执行 `./deploy.sh`，用 `docker compose ps` 查看健康状态，在浏览器打开报告。
-5. 运行 `docker compose stop web`，再执行 `./check.sh; echo "$?"` 和 `tail -n 3 out/alert.log`。用 `./deploy.sh` 恢复服务。
-6. 用 `docker inspect --format '{{json .Mounts}}' "$(docker compose ps -q web)"` 展示挂载，重启后检查日志与报告仍可读取。
+统计范围为本次输入日志中的全部有效记录。独立 IP 按客户端 IP 去重，小时按日志内的本地时刻归组，状态码和 URL 的占比均以有效请求数为分母。无效日志行会单独计数。
+
+## 项目结构
+
+- 根目录的五个 Bash 脚本负责初始化、样例日志、分析、部署和巡检。
+- `conf/` 包含 Nginx 配置和 cron 模板。`compose.yml` 定义服务、端口和只读挂载。
+- `web/` 单独保存 HTML 渲染和样式。生成的 HTML 自带样式，断网也能打开。
+- `data/logs/` 保存输入，`out/` 保存生成结果。设计与验收过程见[设计报告](docs/设计报告.md)。
+
+## 验收演示
+
+1. 克隆仓库，运行 `git log --oneline`，查看提交记录。
+2. 连续执行两次 `./init.sh`，确认第二次跳过已有配置和日志。
+3. 执行下面的分析和核对命令，对照报告首页的三个核心数值。
+4. 执行 `./deploy.sh`，查看 `docker compose ps`，再打开部署地址。
+5. 执行 `docker compose stop web`，运行 `./check.sh` 并核对退出码 1 和 `out/alert.log`。再用 `./deploy.sh` 恢复服务。
+6. 用 `docker inspect` 查看只读挂载。重启后再次访问报告，核对日志和报表仍可读取。
 
 ```bash
-./analyze.sh --log data/logs/access.log --top 10 --out out
-wc -l < data/logs/access.log
-awk '{print $1}' data/logs/access.log | sort -u | wc -l
-awk '$9 ~ /^5[0-9][0-9]$/ {n++} END {print n+0}' data/logs/access.log
+./analyze.sh --log `data/logs/`access.log --top 10 --out out
+wc -l < `data/logs/`access.log
+awk '{print $1}' `data/logs/`access.log | sort -u | wc -l
+awk '$9 ~ /^5[0-9][0-9]$/ {n++} END {print n+0}' `data/logs/`access.log
 ```
-
-## 答辩要点
-
-- 初始化、分析、部署和巡检分成独立脚本，方便单独测试和安排定时任务。报表用同一条分析命令手工执行、部署触发或由 cron 调用。
-- Bash 在宿主机处理日志，唯一的 Web 容器只读取并发布结果。日志和报告留在宿主机目录，容器重建时依旧能读取。
-- 磁盘超过 80% 或内存超过 90% 时告警，这两个值来自验收要求。内存按 `MemAvailable` 估算剩余可用容量，告警统一写入 `out/alert.log`。
-- `.env` 用不覆盖已有目标的文件链接写入。`docker compose down` 删除服务和网络，绑定挂载目录中的日志与报告由宿主机保留。cron 使用绝对路径和固定 `PATH`。
 
 ## 定时任务
 
-`conf/logops.crontab` 提供每日报告和每五分钟巡检两个任务。将模板中的 `/opt/logops` 替换为仓库实际绝对路径，把两条任务加入有 Docker 权限的用户的 `crontab -e`。
+`conf/logops.crontab` 提供每天 01:00 生成报告和每五分钟巡检。将其中的 `/opt/logops` 替换为本项目的绝对路径，再把任务加入具备 Docker 权限的用户的 `crontab`。
 
-设计和实测结果见[设计报告](docs/设计报告.md)。
+## 实现参考
+
+- 报告采用总览、小时分布、URL 和状态码的阅读顺序，参考 [GoAccess](https://github.com/allinurl/goaccess)。
+- Compose 配置与运行文档的组织参考 [Docker Awesome Compose](https://github.com/docker/awesome-compose)。镜像使用 [NGINX Unprivileged](https://github.com/nginx/docker-nginx-unprivileged)。
 
 ## 分工表
 
