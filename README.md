@@ -49,6 +49,10 @@ awk '{print $1}' data/logs/access.log | sort -u | wc -l
 awk '$9 ~ /^5[0-9][0-9]$/ {n++} END {print n+0}' data/logs/access.log
 ```
 
+## 设计取舍
+
+分析和巡检独立成脚本，便于分别调度和核对。Nginx 只负责发布生成结果，日志和报告留在宿主机，重建容器不会清除。巡检按课设要求在磁盘超过 80% 或内存超过 90% 时告警。
+
 ## 定时任务
 
 `conf/logops.crontab` 提供每天 01:00 生成报告和每五分钟巡检。将其中的 `/opt/logops` 替换为本项目的绝对路径，再把任务加入具备 Docker 权限的用户的 `crontab`。
