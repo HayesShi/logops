@@ -20,11 +20,27 @@ function percent(part, whole) {
 }
 
 function row(label, amount) {
-    printf "<tr><th scope=\"row\">%s</th><td>%s</td><td>%s</td></tr>\n", html(label), integer(amount), percent(amount, total)
+    printf "<tr><th scope=\"row\" style=\"--share:%s\">%s</th><td>%s</td><td>%s</td></tr>\n", percent(amount,total), html(label), integer(amount), percent(amount, total)
 }
 
-function metric(title, value, note, tone) {
-    printf "<div class=\"metric %s\"><dt>%s</dt><dd><strong>%s</strong><span>%s</span></dd></div>\n", tone, title, integer(value), note
+function metric(title, value, badge, tone) {
+    printf "<div class=\"metric %s\"><dt>%s</dt><dd><strong>%s</strong>%s</dd></div>\n", tone,title,integer(value),badge
+}
+
+# 本项目 CSV 的文本字段始终带引号，逗号和双引号可出现在路径中。
+function decode(line,    n,field) {
+    while (length(line)) {
+        if (!match(line, /^("([^"]|"")*"|[^",]+)(,|$)/)) return 0
+        field = substr(line,1,RLENGTH)
+        line = substr(line,RLENGTH+1)
+        sub(/,$/,"",field)
+        if (substr(field,1,1) == "\"") {
+            field = substr(field,2,length(field)-2)
+            gsub(/""/,"\"",field)
+        }
+        $(++n) = field
+    }
+    return n
 }
 
 function empty(columns, message) {
@@ -43,7 +59,8 @@ BEGIN {
     print "</style></head><body>"
 }
 
-NF < 3 { next }
+NR == 1 { next }
+{ if (decode($0) != 7) { bad = 1; exit 1 } }
 $1 == "total_requests"   { total = $3 + 0 }
 $1 == "unique_ips"       { unique = $3 + 0 }
 $1 == "invalid_lines"    { invalid = $3 + 0 }
@@ -52,45 +69,41 @@ $1 == "top_url"          { path[++paths] = $2; hits[paths] = $3 + 0 }
 $1 == "status_code"      { status[++statuses] = $2; counts[statuses] = $3 + 0 }
 $1 == "error_5xx" {
     errors++
+    faults[substr($2,13,2) ":00"]++
     if (errors <= 12) {
         error_row[errors] = "<tr><td>" html($2) "</td><td>" html($4) "</td><td>" html($5) "</td><td>" html($6) "</td><td>" html($7) "</td></tr>"
     }
 }
 
 END {
-    if (css_status < 0) exit 1
+    if (bad || css_status < 0) exit 1
     print "<header class=\"banner\"><div class=\"shell heading\">"
-    print "<div><div class=\"product\">Logops</div><h1>访问日志报告</h1>"
-    printf "<p class=\"source\">数据来源 <code>%s</code> · 全部有效记录", html(ENVIRON["LOGOPS_REPORT_SOURCE"])
-    if (invalid) printf " · 已跳过 %s 行无效记录", integer(invalid)
-    print "</p></div>"
-    print "<nav class=\"downloads\" aria-label=\"报告导出\"><a href=\"report.md\" download>下载 Markdown</a><a class=\"primary\" href=\"summary.csv\" download>下载 CSV</a></nav></div></header>"
+    print "<div><div class=\"product\"><i></i> Logops</div><h1>访问分析</h1></div>"
+    print "<nav class=\"downloads\" aria-label=\"导出\"><a href=\"report.md\" download>Markdown ↓</a><a class=\"primary\" href=\"summary.csv\" download>CSV ↓</a></nav></div></header>"
     print "<main class=\"shell\">"
+    if (invalid) printf "<p>已跳过 %s 行无效记录</p>", integer(invalid)
     print "<dl class=\"metrics\" aria-label=\"关键指标\">"
-    metric("有效请求", total, "成功解析的日志记录", "")
-    metric("独立 IP", unique, "按客户端 IP 去重", "")
-    metric("5xx 请求", errors, "占有效请求 " percent(errors, total), "error")
+    metric("有效请求", total, "", "")
+    metric("独立 IP", unique, "", "")
+    metric("5xx 请求", errors, "<small>" percent(errors,total) "</small>", "error")
     print "</dl>"
     print "<section class=\"card trend\" aria-labelledby=\"trend-title\">"
-    print "<div class=\"card-head\"><div><h2 id=\"trend-title\">按小时分布</h2><p>按日志中的本地小时聚合，以请求数计。</p></div>"
+    print "<div class=\"card-head\"><h2 id=\"trend-title\">流量之城</h2><div class=\"switch\"><button aria-pressed=\"true\">全部请求</button><button aria-pressed=\"false\">5xx</button></div>"
     peak = 0
     for (i = 0; i < 24; i++) {
         key = sprintf("%02d:00", i)
-        if (hour[key] > peak) { peak = hour[key]; peak_hour = key; ties = 1 }
-        else if (peak && hour[key] == peak) ties++
+        if (hour[key] > peak) { peak = hour[key]; peak_hour = key }
     }
-    if (peak) {
-        peak_label = ties > 1 ? ties " 个时段并列" : peak_hour
-        printf "<p class=\"peak\">峰值 <strong>%s 次</strong> · %s</p>\n", integer(peak), peak_label
-    }
-    print "</div><div class=\"chart\" aria-hidden=\"true\">"
+    if (!peak) peak_hour="00:00"
+    printf "<output aria-live=\"polite\">%s · %s 次 · %s</output></div>\n", peak_hour,integer(peak),percent(peak,total)
+    print "<div class=\"chart\" role=\"group\" aria-label=\"小时流量\">"
     for (i = 0; i < 24; i++) {
         key = sprintf("%02d:00", i)
         height = peak ? 100 * hour[key] / peak : 0
-        if (height > 0 && height < 3) height = 3
-        printf "<div class=\"hour\" title=\"%s · %s 次\"><div class=\"track\"><i class=\"bar%s\" style=\"height:%.2f%%\"></i></div><span>%s</span></div>\n", key, integer(hour[key]), (peak && hour[key] == peak ? " highest" : ""), height, (i % 4 == 0 || i == 23 ? substr(key, 1, 2) : "")
+        label = key " · " integer(hour[key]) " 次 · " percent(hour[key],total)
+        printf "<button data-errors=\"%d\" class=\"hour\" aria-pressed=\"%s\" aria-label=\"%s\"><span class=\"track\"><i class=\"bar\" style=\"height:%.3f%%\"></i></span><span>%s</span></button>\n", faults[key]+0,(key==peak_hour?"true":"false"),label,height,(i%3==0 || i==23 ? substr(key,1,2) : "&nbsp;")
     }
-    print "</div><details class=\"hour-details\"><summary>查看逐小时数值</summary><div class=\"table-wrap\">"
+    print "</div><details class=\"hour-details\"><summary>逐小时请求明细</summary><div class=\"table-wrap\">"
     print "<table aria-label=\"逐小时请求数\"><thead><tr><th scope=\"col\">小时</th><th scope=\"col\">请求数</th><th scope=\"col\">占比</th></tr></thead><tbody>"
     for (i = 0; i < 24; i++) { key = sprintf("%02d:00", i); row(key, hour[key]) }
     print "</tbody></table></div></details></section>"
@@ -106,11 +119,14 @@ END {
     if (!statuses) empty(3, "暂无有效状态码。")
     print "</tbody></table></div></section></div>"
     print "<section class=\"card errors\" aria-labelledby=\"error-title\"><div class=\"card-head\"><div><h2 id=\"error-title\">5xx 错误明细</h2>"
-    if (errors > 12) printf "<p>共 %s 条，按日志顺序显示前 12 条。<a href=\"summary.csv\" download>下载 CSV 查看完整明细</a></p>\n", integer(errors)
-    if (errors && errors <= 12) printf "<p>共 %s 条，按日志顺序显示。</p>\n", integer(errors)
+    if (errors > 12) printf "<p>前 12 条 / 共 %s 条</p>\n", integer(errors)
     print "</div></div>"
     print "<div class=\"table-wrap\"><table><thead><tr><th scope=\"col\">日志时间</th><th scope=\"col\">客户端 IP</th><th scope=\"col\">方法</th><th scope=\"col\">请求路径</th><th scope=\"col\">状态码</th></tr></thead><tbody>"
     for (i = 1; i <= errors && i <= 12; i++) print error_row[i]
     if (!errors) empty(5, "未发现 5xx 请求。")
-    print "</tbody></table></div></section></main></body></html>"
+    print "</tbody></table></div></section></main><script>"
+    script = ENVIRON["LOGOPS_JS"]
+    while ((rc = getline line < script) > 0) print line
+    if (rc < 0) exit 1
+    print "</script></body></html>"
 }

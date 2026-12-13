@@ -42,10 +42,16 @@ trap 'rm -f -- "$temporary"' EXIT
 LC_ALL=C awk -v count="$lines" 'BEGIN {
     split("/ / /api/items /guide /api/items /assets/logo.svg / /api/items /signin / /api/items /guide", urls)
     split("200 200 200 200 503 304 200 502 404 200 500 200", codes)
+    # 按时段权重生成可复现的双峰样例。真实数据直接由 analyze.sh 读取。
+    split("3 2 2 1 1 2 4 8 13 17 20 16 10 12 15 14 12 10 9 15 19 16 10 6", weights)
+    for (h = 0; h < 24; h++)
+        for (j = 0; j < weights[h+1]; j++) buckets[size++] = h
     for (i = 0; i < count; i++) {
         slot = i % 12 + 1
         day = int(i / 86400) % 30 + 1
-        hour = (int(i / 12) + (slot - 1) % 4) % 24
+        hour = buckets[int(i / 12) % size]
+        # 模拟服务故障峰值相对访问高峰滞后两小时。
+        if (codes[slot] ~ /^5/) hour = (hour + 2) % 24
         minute = int(i / 60) % 60
         printf "192.0.2.%d - - [%02d/Nov/2026:%02d:%02d:%02d +0800] \"GET %s HTTP/1.1\" %d 120 \"-\" \"LogopsSample/1.0\"\n", i % 48 + 1, day, hour, minute, i % 60, urls[slot], codes[slot]
     }

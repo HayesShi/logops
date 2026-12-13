@@ -172,8 +172,8 @@ cat -- "$work/stats" "$work/top" "$work/errors" | ANALYZE_STAGE=$work awk -F '\t
 ' > "$work/report.md"
 
 web_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/web" && pwd)"
-LOGOPS_REPORT_SOURCE=${log_file##*/} LOGOPS_REPORT_CSS=$web_dir/report.css \
-    awk -F '\t' -f "$web_dir/report.awk" "$work/stats" "$work/top" "$work/errors" > "$work/index.html"
+LOGOPS_JS=$web_dir/report.js LOGOPS_REPORT_CSS=$web_dir/report.css \
+    awk -F '\t' -f "$web_dir/report.awk" "$work/summary.csv" > "$work/index.html"
 
 chmod 644 -- "$work/report.md" "$work/summary.csv" "$work/index.html"
 mv -fT -- "$work/report.md" "$output/report.md"
