@@ -85,7 +85,9 @@ ANALYZE_STAGE=$work awk '
             unique++
         }
         codes[status]++
-        hours[substr(stamp, 14, 2) + 0]++
+        h = substr(stamp, 14, 2) + 0
+        hours[h]++
+        if (status ~ /^4/) clients[h]++
         method = url = "-"
         if (split(quoted[2], request, /[[:space:]]+/) >= 2 && request[1] != "" && request[2] != "") {
             method = request[1]
@@ -108,6 +110,8 @@ ANALYZE_STAGE=$work awk '
         }
         print "hourly_requests"
         for (i = 0; i < 24; i++) print "hourly_requests", sprintf("%02d:00", i), hours[i] + 0
+        print "hourly_4xx"
+        for (i = 0; i < 24; i++) print "hourly_4xx", sprintf("%02d:00", i), clients[i] + 0
         for (url in urls) print urls[url], url > urls_file
     }
 ' < "$log_file" > "$work/stats"
@@ -141,6 +145,8 @@ cat -- "$work/stats" "$work/top" "$work/errors" | ANALYZE_STAGE=$work awk -F '\t
         print "# 访问日志分析\n\n## 请求概况\n\n| 指标 | 数量 |\n| --- | ---: |"
         heading["status_code"] = "状态码分布"
         heading["hourly_requests"] = "按小时请求量"
+        heading["hourly_4xx"] = "按小时 4xx 请求量"
+        column["hourly_4xx"] = "日志当地时间"
         heading["top_url"] = "热门 URL"
         heading["error_5xx"] = "5xx 错误明细"
         column["status_code"] = "状态码"
@@ -172,8 +178,16 @@ cat -- "$work/stats" "$work/top" "$work/errors" | ANALYZE_STAGE=$work awk -F '\t
 ' > "$work/report.md"
 
 web_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/web" && pwd)"
-cat "$web_dir/vendor/uPlot.min.css" "$web_dir/report.css" "$web_dir/studio.css" > "$work/style"
-cat "$web_dir/vendor/anime.min.js" "$web_dir/vendor/uPlot.iife.min.js" "$web_dir/vendor/icons.js" "$web_dir/report.js" "$web_dir/studio.js" > "$work/app"
+cat "$web_dir/vendor/uPlot.min.css" "$web_dir/report.css" "$web_dir/studio.css" "$web_dir/assistant.css" > "$work/style"
+cat "$web_dir/vendor/anime.min.js" "$web_dir/vendor/uPlot.iife.min.js" "$web_dir/vendor/icons.js" \
+    "$web_dir/vendor/papaparse.min.js" "$web_dir/vendor/markdown-it.min.js" "$web_dir/vendor/katex.min.js" \
+    "$web_dir/report.js" "$web_dir/studio.js" "$web_dir/assistant.js" > "$work/app"
+# 仅嵌入错误明细。Base64 防止日志中的标签或引号成为可执行 HTML。
+{
+    printf '\nconst encodedEvents="'
+    awk '/^error_5xx,/' "$work/summary.csv" | base64 -w 0
+    printf '";\n'
+} >> "$work/app"
 LOGOPS_JS=$work/app LOGOPS_REPORT_CSS=$work/style LOGOPS_CREDITS=$web_dir/vendor/LICENSES.txt \
     awk -F '\t' -f "$web_dir/report.awk" "$work/summary.csv" > "$work/index.html"
 

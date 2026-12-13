@@ -65,6 +65,7 @@ $1 == "total_requests"   { total = $3 + 0 }
 $1 == "unique_ips"       { unique = $3 + 0 }
 $1 == "invalid_lines"    { invalid = $3 + 0 }
 $1 == "hourly_requests"  { hour[$2] = $3 + 0 }
+$1 == "hourly_4xx"       { client[$2] = $3 + 0 }
 $1 == "top_url"          { path[++paths] = $2; hits[paths] = $3 + 0 }
 $1 == "status_code"      { status[++statuses] = $2; counts[statuses] = $3 + 0 }
 $1 == "error_5xx" {
@@ -88,7 +89,7 @@ END {
     metric("5xx 请求", errors, "<small>" percent(errors,total) "</small>", "error")
     print "</dl>"
     print "<section class=\"card trend\" aria-labelledby=\"trend-title\">"
-    print "<div class=\"card-head\"><h2 id=\"trend-title\">流量之城</h2><div class=\"switch\"><button aria-pressed=\"true\">全部请求</button><button aria-pressed=\"false\">5xx</button></div>"
+    print "<div class=\"card-head\"><h2 id=\"trend-title\">流量之城</h2><div class=\"switch\"><button aria-pressed=\"true\">全部请求</button><button aria-pressed=\"false\">5xx</button><button aria-pressed=\"false\">4xx</button></div>"
     peak = 0
     for (i = 0; i < 24; i++) {
         key = sprintf("%02d:00", i)
@@ -101,7 +102,7 @@ END {
         key = sprintf("%02d:00", i)
         height = peak ? 100 * hour[key] / peak : 0
         label = key " · " integer(hour[key]) " 次 · " percent(hour[key],total)
-        printf "<button data-errors=\"%d\" class=\"hour\" aria-pressed=\"%s\" aria-label=\"%s\"><span class=\"track\"><i class=\"bar\" style=\"height:%.3f%%\"></i></span><span>%s</span></button>\n", faults[key]+0,(key==peak_hour?"true":"false"),label,height,(i%3==0 || i==23 ? substr(key,1,2) : "&nbsp;")
+        printf "<button data-client=\"%d\" data-errors=\"%d\" class=\"hour\" aria-pressed=\"%s\" aria-label=\"%s\"><span class=\"track\"><i class=\"bar\" style=\"height:%.3f%%\"></i></span><span>%s</span></button>\n", client[key]+0,faults[key]+0,(key==peak_hour?"true":"false"),label,height,(i%3==0 || i==23 ? substr(key,1,2) : "&nbsp;")
     }
     print "</div><details class=\"hour-details\"><summary>逐小时请求明细</summary><div class=\"table-wrap\">"
     print "<table aria-label=\"逐小时请求数\"><thead><tr><th scope=\"col\">小时</th><th scope=\"col\">请求数</th><th scope=\"col\">占比</th></tr></thead><tbody>"

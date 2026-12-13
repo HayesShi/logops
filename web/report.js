@@ -9,7 +9,20 @@ const faults=hoursByError();
 function hoursByError(){return all('.hour').map(b=>Number(b.dataset.errors))}
 let levels=reduce?hourly.slice():hourly.map(()=>0),series=hourly,peak=Math.max(...series);
 const hours = all('.hour');
+const clients=hours.map(b=>Number(b.dataset.client));
 const chart = $('.chart');
+const legend=document.createElement('div');
+legend.className='windowKey';
+legend.innerHTML='<span>其他 <b></b></span><span>4xx <b></b></span><span>5xx <b></b></span>';
+chart.after(legend);
+function windowStats(i){
+  const n=hourly[i],counts=[n-faults[i]-clients[i],clients[i],faults[i]];
+  legend.querySelectorAll('b').forEach((node,k)=>{
+    node.textContent=fmt(counts[k])+(n?' · '+(100*counts[k]/n).toFixed(1)+'%':'');
+    node.parentElement.hidden=series!==hourly && (series===faults?k!==2:k!==1);
+  });
+}
+
 const canvas = document.createElement('canvas');
 canvas.setAttribute('aria-hidden','true');
 chart.prepend(canvas);
@@ -35,7 +48,7 @@ let target=hourly.indexOf(peak), x=reduce?target:0,  last=performance.now();
 let paused=reduce;
 const labels=hours.map(b=>b.getAttribute('aria-label'));
 all('.switch button').forEach((b,i)=>b.onclick=()=>{
-  const prev=peak||1;series=i?faults:hourly;peak=Math.max(...series);levels=levels.map(v=>v*(peak||1)/prev);
+  const prev=peak||1;series=[hourly,faults,clients][i];peak=Math.max(...series);levels=levels.map(v=>v*(peak||1)/prev);
   const sum=series.reduce((a,v)=>a+v,0);
   all('.switch button').forEach(el=>el.setAttribute('aria-pressed',String(el===b)));
   hours.forEach((el,k)=>el.setAttribute('aria-label',i?labels[k].slice(0,5)+' · '+fmt(series[k])+' 次 · '+(sum?series[k]*100/sum:0).toFixed(2)+'%':labels[k]));
@@ -43,9 +56,12 @@ all('.switch button').forEach((b,i)=>b.onclick=()=>{
 });
 function selectHour(i){
   target=i;
+  windowStats(i);
+  const drill=$('.hourDrill');if(drill)drill.textContent=series===clients?'状态码分布 ↗':'查看 '+String(i).padStart(2,'0')+':00 的 5xx ↗';
   hours.forEach((b,j)=>b.setAttribute('aria-pressed',String(j===i)));
   $('.trend output').textContent=hours[i].getAttribute('aria-label');
 }
+windowStats(target);
 hours.forEach((b,i)=>{
   b.onclick=b.onfocus=()=>selectHour(i);
   b.onkeydown=e=>{
@@ -78,6 +94,15 @@ function dot(a,b,r,color) {
 function line(a,b,c,d,color,width=1){
   ctx.beginPath();ctx.moveTo(a,b);ctx.lineTo(c,d);ctx.strokeStyle=color;
   ctx.lineWidth=width;ctx.stroke();
+}
+// Split whole windows by cumulative counts. A small tower cannot show fractional windows.
+function windowMix(i,slots){
+  if(series===faults)return [slots,0,0];
+  if(series===clients)return [0,slots,0];
+  const n=hourly[i]||1;
+  const red=Math.round(slots*faults[i]/n);
+  const warm=Math.round(slots*(faults[i]+clients[i])/n);
+  return [red,warm-red,slots-warm];
 }
 function skyline(t){
   // 远景与数据楼群分层，数据楼的屋顶严格对应小时数值。
@@ -112,22 +137,24 @@ function skyline(t){
   for(let i=0;i<24;i++){
     const a=pos(i),b=yAt(i),w=step*.865,left=a-w/2,h=base-b;
     const on=i===target;
-    const tone=series===faults?'#ff716e':'#8ad7ff';
-    ctx.fillStyle=on?'#78452d':'#182541';ctx.fillRect(left,b,w,h);
-    ctx.fillStyle=on?'#533130':'#10192e';ctx.fillRect(left+w*.74,b,w*.26,h);
-    const cols=Math.max(1,Math.floor(w*.68/6));
-    for(let row=0;row*8+8<=h;row++){
+    const tone=series===faults?'#ff606c':series===clients?'#ffd14c':'#8ad7ff';
+    ctx.fillStyle=on?'#34445e':'#172640';ctx.fillRect(left,b,w,h);
+    ctx.fillStyle=on?'#223351':'#10192e';ctx.fillRect(left+w*.74,b,w*.26,h);
+    const cols=Math.max(1,Math.floor(w*.72/5.6));
+    const floors=Math.max(0,Math.floor(h/6.5));
+    const [red,yellow]=windowMix(i,floors*cols);
+    for(let row=0;row<floors;row++){
       for(let col=0;col<cols;col++){
-        const hash=(row*13+col*53+i*73+col*row)%17;
-        ctx.fillStyle=hash<3?'#ffffff14':(on?'#ffda87':hash>12?'#ffc28c':tone);
-        ctx.globalAlpha=.71+.24*Math.sin(t*1.5+hash*23);
-        ctx.fillRect(left+2+col*w*.69/cols,b+5+row*8,Math.max(1,w*.69/cols-2),3);
+        const k=row*cols+col;
+        ctx.fillStyle=k<red?'#ff5966':k<red+yellow?'#ffcf48':'#7bcfff';
+        ctx.globalAlpha=on?1:.87+.11*Math.sin(t*1.1+col+row);
+        ctx.fillRect(left+1.5+col*w*.7/cols,b+2.5+row*6.5,Math.max(1,w*.7/cols-1.9),3.5);
       }
       ctx.globalAlpha=1;
-      if(w>18)line(left+w*.79,b+6+row*8,left+w*.92,b+6+row*8,'#647497',2);
+      if(w>18)line(left+w*.79,b+4+row*6.5,left+w*.92,b+4+row*6.5,'#566484',1.6);
     }
-    ctx.shadowColor=on?'#ff932b':tone;ctx.shadowBlur=on?14:4;
-    line(left,b,left+w,b,on?'#ffcc74':tone,2);ctx.shadowBlur=0;
+    ctx.shadowColor=on?'#fdf2bc':tone;ctx.shadowBlur=on?14:4;
+    line(left,b,left+w,b,on?'#fff9d2':tone,2);ctx.shadowBlur=0;
   }
   line(0,base,W,base,'#ffa469',1);
   for(let n=0;n<11;n++){
@@ -262,24 +289,27 @@ if (codes.length > 1) {
 // 静态版只操作页面。只有从本机助手启动的页面才有任务通道。
 const panel=document.createElement('aside');
 panel.className='helper';
-panel.innerHTML='<button class="orb" aria-label="打开巡检助手" aria-expanded="false"><i></i></button><div class="dialog" hidden><div class="head"><b>巡检助手</b><small></small><button aria-label="关闭">×</button></div><div class="messages" role="log"></div><div class="tips"></div><form><input maxlength="360" aria-label="输入问题" placeholder="想查什么？" autocomplete="off"><button aria-label="发送">↑</button></form></div>';
+panel.innerHTML='<button class="orb" aria-label="打开巡检助手" aria-expanded="false"><i></i></button><div class="dialog" role="dialog" aria-label="巡检助手" hidden><div class="head"><b>巡检助手</b><small></small><button aria-label="关闭">×</button></div><div class="messages" role="log"></div><div class="tips"></div><form class="prompt"><input maxlength="360" aria-label="输入问题" placeholder="想查什么？" autocomplete="off"><button aria-label="发送">↑</button></form></div>';
 document.body.append(panel);
 const dialog=$('.dialog'),orb=$('.orb'),field=$('.dialog input');
 const local=location.protocol==='http:'&&location.hostname==='127.0.0.1'&&/^\/agent\/[a-zA-Z0-9_-]{32,}\/$/.test(location.pathname);
 $('.head small').textContent=local?(document.documentElement.dataset.ai==='on'?'DeepSeek':'本机任务'):'离线看板';
 function openPanel(show){
+  document.body.classList.toggle('chatting',show);
+  document.querySelector('[data-id="bot"]')?.setAttribute('aria-expanded',String(show));
   dialog.hidden=!show;orb.setAttribute('aria-expanded',String(show));
-  if(show)field.focus();else orb.focus();
+  if(show){
+    if(!matchMedia('(pointer:coarse)').matches)field.focus({preventScroll:true});
+    document.querySelector('.backChat')?.remove();
+  }else{
+    const secret=dialog.querySelector('.secret');
+    if(secret){secret.hidden=true;secret.reset()}
+    orb.focus({preventScroll:true});
+  }
 }
 orb.onclick=()=>openPanel(dialog.hidden);
 $('.dialog .head button').onclick=()=>openPanel(false);
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!dialog.hidden)openPanel(false)});
-function say(text,user=false){
-  const p=document.createElement('p');p.textContent=text;
-  if(user)p.className='asked';
-  $('.messages').append(p);p.scrollIntoView({block:'nearest'});
-  return p;
-}
 function stats(q){
   const mode=/错误|故障|5xx/i.test(q)?1:0;
   const data=mode?faults:hourly;
@@ -293,30 +323,3 @@ function stats(q){
   if(!data.some(Boolean))return "本次没有对应记录。";
   return (mode?'5xx':'请求')+'共 '+fmt(data.reduce((a,v)=>a+v,0))+' 次。'+(hr?'':'峰值在 ')+hours[index].getAttribute('aria-label');
 }
-async function ask(q){
-  if(!q||field.disabled)return;
-  if(/sk-[A-Za-z0-9_-]{10,}/.test(q)){field.value='';say('请在密钥设置中连接。');return}
-  say(q,true);field.value='';field.disabled=true;
-  const reply=say('正在查看…');
-  let timer;
-  try{
-    if(local){
-      timer=setInterval(()=>progress(reply),1100);
-      const r=await fetch('task',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({q})});
-      if(!r.ok)throw Error();
-      const answer=await r.json();
-      clearInterval(timer);
-      showSteps(reply,answer.steps);
-      reply.textContent=answer.message;
-      updateHost();
-      if(answer.refresh){
-        const link=document.createElement('a');link.href='./';link.textContent='刷新看板';reply.append(' ',link);
-      }
-    }else reply.textContent=stats(q);
-  }catch{reply.textContent='本机助手未响应，请检查启动终端。'}
-  finally{clearInterval(timer);field.disabled=false;field.focus();reply.scrollIntoView({block:'nearest'})}
-}
-for(const q of (local?['检查服务','重新生成报告','备份并恢复演练']:['访问高峰','5xx 高峰','热门路径'])){
-  const b=document.createElement('button');b.textContent=q;b.onclick=()=>ask(q);$('.tips').append(b);
-}
-$('.dialog form').onsubmit=e=>{e.preventDefault();ask(field.value.trim())};

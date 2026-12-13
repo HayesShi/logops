@@ -7,7 +7,7 @@ $('.product').innerHTML=icon('Layers')+'Logops';
 $('.downloads a').innerHTML=icon('FileText')+'<span>Markdown</span>';
 $('.downloads .primary').innerHTML=icon('ArrowDownToLine')+'CSV';
 $('.trend h2').insertAdjacentHTML('afterbegin',icon('Building2'));
-const views={home:pages,analysis:[],host:[]};
+const views={home:pages,analysis:[],host:[],errors:[]};
 const plots=[];
 let view='home';
 function page(name,content){
@@ -19,6 +19,7 @@ const ops=page('host','<div class="vitals"></div><section class="card big"><div 
 function show(name){
   if(name==='bot'){openPanel(true);return}
   view=name;
+  if(document.querySelector('.sectionName'))syncPage(name);
   for(const [key,list] of Object.entries(views))for(const el of list)el.hidden=key!==name;
   all('.dock button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.id===name)));
   if(!reduce)anime({targets:views[name],translateY:[12,0],opacity:[0,1],duration:410,delay:anime.stagger(36),easing:'easeOutCubic'});
@@ -27,7 +28,7 @@ function show(name){
   if(name==='host')updateHost();
   if(name==='home') requestAnimationFrame(()=>{resize();refresh()});
 }
-for(const [id,label,picto] of [['home','总览','Building2'],['analysis','趋势','ChartSpline'],...(local?[['host','运维','Server']]:[]),['bot','助手','Sparkles']]){
+for(const [id,label,picto] of [['home','总览','Building2'],['analysis','趋势','ChartSpline'],['errors','错误','CircleAlert'],...(local?[['host','运维','Server']]:[]),['bot','助手','Sparkles']]){
   const b=document.createElement('button');b.dataset.id=id;b.innerHTML=icon(picto)+'<span>'+label+'</span>';
   b.onclick=()=>show(id);dock.append(b);
 }
@@ -73,7 +74,7 @@ function makeGraph(selector,data,names,live){
   const el=$(selector),palette=['#198971','#df684a','#7169d4'];
   const options={width:Math.max(230,el.clientWidth),height:265,legend:{show:false},cursor:{drag:{x:false,y:false}},
     scales:{x:{time:false},y:{range:live?[0,100]:(u,min,max)=>[0,Math.max(1,max*1.12)]}},
-    series:[{},...names.map((label,i)=>({label,stroke:palette[i],width:2.5,fill:palette[i]+'12',points:{show:!live,size:5}}))],
+    series:[{},...names.map((label,i)=>({label,stroke:palette[i],width:2.5,fill:palette[i]+'12',points:{show:true,size:5}}))],
     axes:[{stroke:'#706d69',grid:{show:false},incrs:[1,2,3,4,6,12,15,30,60,120,300],space:60,values:(u,xs)=>xs.map(n=>live?new Date(n*1000).toLocaleTimeString('zh-CN',{hour12:false}):String(n).padStart(2,'0')+':00')},{size:54,stroke:'#706d69',grid:{stroke:'#ebe8e2',width:1},values:(u,ys)=>ys.map(n=>fmt(n)+(live?'%':''))}],
     hooks:{setCursor:[u=>{
       if(u.cursor.idx==null)return;
@@ -98,7 +99,16 @@ function showSteps(reply,list=[]){
   for(const step of list){
     const line=document.createElement('div');line.className=step.status;
     line.innerHTML=icon(step.status==='ok'?'CircleCheck':step.status==='error'?'CircleAlert':'RefreshCw');
-    line.append(document.createTextNode(step.title+(step.detail?' · '+step.detail:'')));block.append(line);
+    const desc=document.createElement('div');
+    const title=document.createElement('strong');
+    title.textContent=step.title;
+    desc.append(title);
+    if(step.detail){
+      const info=document.createElement('small');
+      info.textContent=step.detail.startsWith(step.title)?step.detail.slice(step.title.length).trim():step.detail;
+      desc.append(info);
+    }
+    line.append(desc);block.append(line);
   }
 }
 async function get(endpoint){
@@ -106,7 +116,7 @@ async function get(endpoint){
   return r.json();
 }
 async function progress(reply){
-  try{const steps=await get('progress');if(field.disabled)showSteps(reply,steps)}catch{}
+  try{const steps=await get('progress');if(field.disabled && reply.classList.contains("pending"))showSteps(reply,steps)}catch{}
 }
 let working=false,connected=document.documentElement.dataset.ai==='on',graph;
 const trace=[[],[],[],[]],signals=['cpu','memory','disk'];
@@ -117,6 +127,7 @@ function renderHost(s){
   hostButton.classList.toggle('warn',bad);
   hostButton.title=bad?'发现异常，查看运维':'服务正常';
   $('.orb').classList.toggle('warn',bad);
+  const state=$('.hostState');if(state){state.textContent=bad?'服务异常':'服务正常';state.classList.toggle('bad',bad)}
   $('.vitals').innerHTML=signals.map((k,i)=>'<article class="card">'+icon(['Cpu','MemoryStick','HardDrive'][i])+' '+['CPU','内存','磁盘'][i]+'<strong>'+(s[k]==null?'—':s[k]+'%')+'</strong><progress max="100" value="'+(s[k]||0)+'"></progress></article>').join('');
   if(trace[0].at(-1)!==s.time){
     [s.time,s.cpu,s.memory,s.disk].forEach((v,i)=>{trace[i].push(v);if(trace[i].length>90)trace[i].shift()});
@@ -137,12 +148,15 @@ function renderHost(s){
     const p=document.createElement('p');p.textContent=entry.join('   ');$('#logs').append(p);
   }
   if(!s.logs.length)$('#logs').textContent='暂无 Web 请求';
+  const active=ops.dataset.active;
+  if(active && view==='host')$(targets[active][2])?.classList.add('selectedService');
+  locate();
 }
 async function updateHost(){
   if(!local||working||document.hidden)return;
   working=true;
   try{renderHost(await get('metrics'))}
-  catch{hostButton.classList.add('warn');$('#services').textContent='本机助手连接已中断';$('#logs').replaceChildren();$('.vitals').replaceChildren();$('.head small').textContent='已断开'}
+  catch{const state=$('.hostState');if(state){state.textContent='连接中断';state.classList.add('bad')}hostButton.classList.add('warn');$('#services').textContent='本机助手连接已中断';$('#logs').replaceChildren();$('.vitals').replaceChildren();$('.head small').textContent='已断开'}
   finally{working=false}
 }
 function status(){
@@ -170,7 +184,7 @@ if(local){
   status();
   for(const text of ['检查服务','恢复服务','重启网页','生成报告','备份并恢复演练','七天归档','镜像对比']){
     const b=document.createElement('button');b.textContent=text;
-    b.onclick=()=>{if(!field.disabled){openPanel(true);ask(text)}};$('#tasks').append(b);
+    b.onclick=()=>{if(!field.disabled){openPanel(true);ask(text,true)}};$('#tasks').append(b);
   }
   get('history').then(days=>{
     $('#archive').hidden=!days.length;

@@ -28,7 +28,7 @@ cd logops
 
 | 文件 | 用途 |
 | --- | --- |
-| `out/index.html` | 先看有效请求、独立 IP 和 5xx 比例。下一屏按小时、URL 和状态码展开，5xx 表显示最先出现的 12 条 |
+| `out/index.html` | 先看有效请求、独立 IP 和 5xx 比例。下一屏按小时、URL 和状态码展开，错误日志页可筛选全部 5xx 请求。禁用脚本时显示前 12 条 |
 | `out/report.md` | 适合放进 Git 仓库或交验，包含完整 5xx 明细 |
 | `out/summary.csv` | 可在 Excel 中打开，包含六类指标与完整明细。筛选 `metric` 列的 `error_5xx` 可单独查看 5xx 请求 |
 
@@ -48,7 +48,7 @@ cd logops
 | 多阶段构建 | `make compare` | 比较同配置的 Debian 与 Alpine Web 镜像，后者必须小于 100 MB |
 | 七天轮转 | `make rotate` | `ls -R .logops/history`，按日期查看 Web、数据库日志和报告 |
 | 全库恢复 | `make backup && make restore` | `tail -1 .logops/restore.log` 显示临时库行数、全表 SHA-256 与 PASS |
-| 静态看板 | `make report` | 打开 `out/index.html`，点柱子或按左右键切换小时，筛选 5xx 预览 |
+| 静态看板 | `make report` | 打开 `out/index.html`，点柱子或按左右键切换小时，按时间、状态码和路径查找错误明细 |
 | Makefile | `make build`、`make up`、`make check`、`make report` | 分别构建、初始化并部署、巡检、重新生成三份文件 |
 
 `./ops.sh sync` 把当前 CSV 写入数据库，同日重跑在事务内替换当天快照。`make backup` 将 logops 全库保存到 `.logops/backups/`。`make restore` 先检查备份文件，再还原到独立临时库，比对排序后的全部业务数据，最后删除临时库。原库持续可用。备份单独保留，不随日报删除。
@@ -81,7 +81,11 @@ awk '$9 ~ /^5[0-9][0-9]$/ {n++} END {print n+0}' data/logs/access.log
 
 ## 看板与运维台
 
-总览的楼高反映同一模式下的相对请求量。悬停只切换高亮、机器人和读数。点击「趋势」查看请求与 5xx 的同轴对比，点击某一格错误率可返回相应小时。橙色方格显示该小时 5xx 占该小时全部请求的比例，城市读数的百分比则以当前模式的全天数量为分母。
+总览的楼高反映同一模式下的相对请求量。悬停只切换高亮、机器人和读数。总览里红窗代表 5xx，黄窗代表 4xx，蓝窗代表其他请求。按小时占比取整，低流量楼层可能没有足够窗格，精确数量以图例为准。点击「趋势分析」查看请求与 5xx 的同轴对比，点击某一格错误率可返回相应小时。橙色方格显示该小时 5xx 占该小时全部请求的比例，城市读数的百分比则以当前模式的全天数量为分母。
+
+按 Ctrl+K 唤出助手。输入「打开十二点的 5xx」，再输入「其中只看 503」，可在保留小时的情况下查看筛选结果。点击状态码或路径也能进入错误日志。网页使用 [Papa Parse](https://github.com/mholt/PapaParse) 解析嵌入的错误记录并生成筛选后的 CSV。HTML 现在含完整 5xx 请求明细，包括客户端 IP 与路径，使用真实数据时请限制文件分发范围。
+
+常见问题根据当前报表在浏览器本地计算。已连接 DeepSeek 时，开放问题可由模型返回站内目标，前端只接受预设页面。助手用 [markdown-it](https://github.com/markdown-it/markdown-it) 渲染回答，禁用原始 HTML、外链和图片加载，用 [KaTeX](https://github.com/KaTeX/KaTeX) 转换公式。任务执行与页面跳转分开处理。
 
 开源资源保存在 web/vendor，生成报告时连同许可证嵌入 HTML。使用 [Anime.js 3.2.2](https://github.com/juliangarnier/anime) 处理面板与点阵过渡，[uPlot 1.6.31](https://github.com/leeoniya/uPlot) 绘制时间序列，[Lucide 0.468.0](https://github.com/lucide-icons/lucide) 提供图标。[许可文本](web/vendor/LICENSES.txt) 随源码分发。楼群和机器人由项目 Canvas 绘制。
 
