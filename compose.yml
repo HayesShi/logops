@@ -4,11 +4,15 @@ services:
     build:
       context: .
       args:
+        APP_PORT: "${APP_PORT:?run ./init.sh first}"
         NGINX_BASE_IMAGE: "${NGINX_BASE_IMAGE:?run ./init.sh first}"
     pull_policy: never
     restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
     ports:
-      - "127.0.0.1:${WEB_PORT:?run ./init.sh first}:8080"
+      - "127.0.0.1:${WEB_PORT:?run ./init.sh first}:${APP_PORT}"
     volumes:
       - ./conf:/etc/logops/conf:ro
       - ./data/logs:/srv/logops/logs:ro
@@ -16,7 +20,7 @@ services:
     networks:
       - logops
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:${APP_PORT}/healthz"]
       interval: 5s
       timeout: 2s
       retries: 5
@@ -25,6 +29,28 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+  db:
+    image: "${DB_IMAGE:?run ./init.sh first}"
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: logops
+      POSTGRES_PASSWORD: "${DB_PASSWORD:?run ./init.sh first}"
+    volumes:
+      - history:/var/lib/postgresql/data
+    networks: [logops]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "logops", "-h", "127.0.0.1"]
+      interval: 2s
+      timeout: 3s
+      retries: 25
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
+volumes:
+  history:
 
 networks:
   logops:

@@ -1,0 +1,8 @@
+ARG BASELINE_IMAGE
+FROM ${BASELINE_IMAGE}
+ARG APP_PORT
+COPY conf/nginx.conf /tmp/template
+RUN sed "s/@PORT@/$APP_PORT/g" /tmp/template > /tmp/site.conf && nginx -t -c /tmp/site.conf
+USER nginx
+EXPOSE $APP_PORT
+ENTRYPOINT ["nginx", "-c", "/tmp/site.conf", "-g", "daemon off;"]

@@ -57,11 +57,17 @@ if ! running=$(docker compose ps --status running --services web); then
     alert '无法查询 Web 容器，请检查 Docker 和 Compose。'
 elif [[ $running != web ]]; then
     alert 'Web 容器未运行。'
-elif ! binding=$(docker compose port web 8080) || [[ -z $binding ]]; then
+elif ! binding=$(docker compose port web "$(sed -n 's/^APP_PORT=//p' .env)") || [[ -z $binding ]]; then
     alert 'Web 容器没有发布访问端口。'
 fi
 
+for service in db web; do
+    if ! id=$(docker compose ps -q "$service") || [[ -z $id ]] ||
+        [[ $(docker inspect -f '{{.State.Health.Status}}' "$id") != healthy ]]; then
+        alert "$service 健康检查未通过。"
+    fi
+done
 if (( status == 0 )); then
-    printf '巡检通过：磁盘 %s%%，内存 %s%%，Web 运行于 %s。\n' "$disk" "$mem_percent" "$binding"
+    printf '巡检通过：磁盘 %s%%，内存 %s%%，数据库正常，Web 运行于 %s。\n' "$disk" "$mem_percent" "$binding"
 fi
 exit "$status"

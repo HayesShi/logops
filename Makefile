@@ -1,0 +1,20 @@
+SHELL := /bin/bash
+.PHONY: build up check report backup restore rotate compare
+up:
+	./init.sh
+	./deploy.sh
+build:
+	./init.sh
+	DOCKER_BUILDKIT=0 COMPOSE_BAKE=false docker compose build web
+check:
+	./check.sh
+report:
+	./analyze.sh --log data/logs/access.log --top 10 --out out
+backup:
+	./ops.sh backup
+restore:
+	./ops.sh restore
+rotate:
+	./ops.sh rotate
+compare: build
+	./ops.sh compare

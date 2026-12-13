@@ -28,6 +28,7 @@ good_config="$PWD/.logops/compose.good.yml"
 new_config="$PWD/.logops/compose.next.yml"
 compose=(docker compose --project-directory "$PWD")
 start_args=(-d --no-build --no-deps --pull never --wait --wait-timeout 60 web)
+db_started=0
 previous_image=
 previous_config=
 activated=0
@@ -54,6 +55,9 @@ finish() {
             fi
         fi
     fi
+    if (( status != 0 && db_started )); then
+        "${compose[@]}" stop db || printf '数据库停止失败。\n' >&2
+    fi
     rm -f -- "$new_config"
     exit "$status"
 }
@@ -77,21 +81,29 @@ if [[ -n $previous_container ]]; then
     if [[ -f $good_config ]]; then
         previous_config="$good_config"
     fi
-    previous_tag=$("${compose[@]}" -f "$previous_config" config --images web)
+    previous_tag=$(docker inspect --format '{{.Config.Image}}' "$previous_container")
 fi
 
+stage=检查数据库镜像
+db_image=$("${compose[@]}" config --environment | sed -n 's/^DB_IMAGE=//p')
+docker image inspect "$db_image" >/dev/null || { echo '请先导入 postgres-base.tar.gz' >&2; exit 1; }
 stage=构建镜像
 DOCKER_BUILDKIT=0 COMPOSE_BAKE=false "${candidate[@]}" build web
+stage=数据库就绪
+if [[ -z $(docker compose ps -q --status running db) ]]; then db_started=1; fi
+"${candidate[@]}" up -d --no-build --no-recreate --pull never --wait --wait-timeout 90 db
 stage=启动服务并等待健康
 activated=1
 "${candidate[@]}" up "${start_args[@]}"
 stage='读取 Web 端口'
-binding=$("${candidate[@]}" port web 8080)
+binding=$("${candidate[@]}" port web "$(sed -n 's/^APP_PORT=//p' .env)")
 port=${binding##*:}
 [[ $port =~ ^[0-9]+$ ]]
 stage=生成报告
 # 将生成文件保留为普通可读文件，供非 root Web 容器读取。
 (umask 022; ./analyze.sh --log data/logs/access.log --top 10 --out out)
+stage=保存每日统计
+./ops.sh sync
 stage=保存部署记录
 mv -f -- "$new_config" "$good_config"
 printf '部署完成：http://127.0.0.1:%s/report/\n' "$port"
