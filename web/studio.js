@@ -7,7 +7,7 @@ $('.product').innerHTML=icon('Layers')+'Logops';
 $('.downloads a').innerHTML=icon('FileText')+'<span>Markdown</span>';
 $('.downloads .primary').innerHTML=icon('ArrowDownToLine')+'CSV';
 $('.trend h2').insertAdjacentHTML('afterbegin',icon('Building2'));
-const views={home:pages,analysis:[],host:[],errors:[]};
+const views={home:pages,analysis:[],host:[],errors:[],reports:[]};
 const plots=[];
 let view='home';
 function page(name,content){
@@ -28,7 +28,7 @@ function show(name){
   if(name==='host')updateHost();
   if(name==='home') requestAnimationFrame(()=>{resize();refresh()});
 }
-for(const [id,label,picto] of [['home','总览','Building2'],['analysis','趋势','ChartSpline'],['errors','错误','CircleAlert'],...(local?[['host','运维','Server']]:[]),['bot','助手','Sparkles']]){
+for(const [id,label,picto] of [['home','总览','Building2'],['analysis','趋势','ChartSpline'],['errors','错误','CircleAlert'],...(local?[['host','运维','Server']]:[]),['reports','报告','FileText'],['bot','助手','Sparkles']]){
   const b=document.createElement('button');b.dataset.id=id;b.innerHTML=icon(picto)+'<span>'+label+'</span>';
   b.onclick=()=>show(id);dock.append(b);
 }
@@ -161,27 +161,63 @@ async function updateHost(){
 }
 function status(){
   $('.head small').textContent=connected?'DeepSeek 已连接':'本机模式';
-  if($('.connect'))$('.connect').title=connected?'断开 DeepSeek':'连接 DeepSeek';
+  document.querySelector('.apiEntry')?.classList.toggle('online',local&&connected);
 }
+const settings=document.createElement('dialog');
+settings.className='keySettings';
+settings.setAttribute('aria-labelledby','keyTitle');
+settings.innerHTML='<div><strong id="keyTitle">DeepSeek API</strong><button type="button" aria-label="关闭设置">'+icon('X')+'</button></div>'+
+  (local?'<form><label for="privateKey">API Key</label><input type="password" id="privateKey" placeholder="sk-…" autocomplete="off" spellcheck="false" required maxlength="183"><p role="status"></p><div><button type="button" class="unlink">断开连接</button><button type="submit">验证并连接</button></div></form>':
+    '<p>当前是静态预览。请在交付文件夹双击「打开运维台.cmd」，再点右上角「API 设置」输入密钥。</p>');
+document.body.append(settings);
+const keyEntry=document.createElement('button');
+keyEntry.className='apiEntry';keyEntry.innerHTML=icon('KeyRound')+'API 设置';
+$('.downloads').before(keyEntry);
+const smallKey=document.createElement('button');
+smallKey.className='connect';smallKey.innerHTML=icon('KeyRound');smallKey.title='API 设置';
+smallKey.setAttribute('aria-label','API 设置');$('.head small').after(smallKey);
+settings.querySelector('button').onclick=()=>settings.close();
+const keyForm=settings.querySelector('form');
+function openKeys(){
+  if(local){
+    keyForm.reset();
+    keyForm.querySelector('.unlink').hidden=!connected;
+    keyForm.querySelector('[type=submit]').textContent=connected?'验证并更换':'验证并连接';
+    keyForm.querySelector('p').textContent=(connected?'已连接，关闭窗口不会断开。':'')+'密钥仅保存在本机服务内存中。';
+  }
+  settings.showModal();
+  keyForm?.querySelector('input').focus();
+}
+keyEntry.onclick=smallKey.onclick=openKeys;
+settings.onclose=()=>keyForm?.reset();
 if(local){
-  const connect=document.createElement('button');connect.innerHTML=icon('KeyRound');connect.className='connect';
-  $('.head small').after(connect);
-  const form=document.createElement('form');form.className='secret';form.hidden=true;
-  form.innerHTML='<input type="password" autocomplete="off" aria-label="DeepSeek API Key" placeholder="DeepSeek API Key"><button>连接</button>';
-  $('.dialog .head').after(form);
   async function setKey(q){
-    form.querySelector('input').value='';form.hidden=true;connect.disabled=true;
-    const result=say('正在验证…');
+    const msg=keyForm.querySelector('p');
+    keyForm.reset();
+    const controls=settings.querySelectorAll('button,input');
+    controls.forEach(b=>b.disabled=true);
+    settings.oncancel=e=>e.preventDefault();
+    msg.textContent=q==='disconnect'?'正在断开…':'正在验证…';
     try{
       const data=await fetch('connect',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({q})}).then(r=>r.json());
-      result.textContent=data.message;
-      if(data.ok){connected=q!=='disconnect';status()}
-    }catch{result.textContent='未连接，请检查助手终端。'}
-    finally{connect.disabled=false}
+      if(data.ok){
+        connected=q!=='disconnect';status();
+        keyForm.querySelector('.unlink').hidden=!connected;
+        keyForm.querySelector('[type=submit]').textContent=connected?'验证并更换':'验证并连接';
+      }
+      msg.textContent=data.message||'请重试。';
+    }catch{msg.textContent='无法连接本机助手，请检查终端。'}
+    finally{controls.forEach(b=>b.disabled=false);settings.oncancel=null}
   }
-  connect.onclick=()=>{if(connected)return setKey('disconnect');form.hidden=!form.hidden;if(!form.hidden)form.querySelector('input').focus()};
-  form.onsubmit=e=>{e.preventDefault();const key=form.querySelector('input').value.trim();if(key)setKey(key)};
+  keyForm.querySelector('.unlink').onclick=()=>setKey('disconnect');
+  keyForm.onsubmit=e=>{
+    e.preventDefault();
+    const key=keyForm.querySelector('input').value.trim();
+    if(/^sk-[a-zA-Z0-9_-]{14,180}$/.test(key))setKey(key);
+    else keyForm.querySelector('p').textContent='请检查 DeepSeek 密钥格式。';
+  };
   status();
+
   for(const text of ['检查服务','恢复服务','重启网页','生成报告','备份并恢复演练','七天归档','镜像对比']){
     const b=document.createElement('button');b.textContent=text;
     b.onclick=()=>{if(!field.disabled){openPanel(true);ask(text,true)}};$('#tasks').append(b);

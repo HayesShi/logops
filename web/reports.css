@@ -1,0 +1,41 @@
+.apiEntry,.keySettings button,#reportCenter button,#reportCenter select{display:inline-flex;justify-content:center;align-items:center;gap:6px;background:#fff;color:#263952;border:1px solid #dbe1ea;font-size:13px;font-weight:500;cursor:pointer;border-radius:8px;padding:9px 11px;white-space:nowrap;line-height:18px}
+.apiEntry svg,.keySettings svg,#reportCenter button svg{width:16px;height:16px}
+.apiEntry.online svg{color:#008263}
+.keySettings{position:fixed;inset:0;box-sizing:border-box;margin:auto;width:min(420px,92vw);border-radius:16px;border:1px solid #dae1eb;box-shadow:0 20px 90px #12284930;padding:24px;color:#1b2c47;background:white}
+.keySettings::backdrop{background:#14223b66;backdrop-filter:blur(4px)}
+.keySettings div{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.keySettings strong{font-size:18px}
+.keySettings>div button{border:0;padding:6px}
+.keySettings label{display:block;font-size:13px;margin:20px 0 6px}
+.keySettings input{box-sizing:border-box;padding:11px 12px;border:1px solid #9caec7;outline-color:#4264bc;border-radius:7px;width:100%;font-size:16px}
+.keySettings p{font-size:14px;color:#48607c;margin:14px 0 18px;line-height:1.6}
+.keySettings button[hidden]{display:none}
+.keySettings .unlink{color:#a03932}
+.keySettings button[type=submit]{margin-left:auto}
+#reportCenter{width:100%;min-width:0}
+.reportBar,.reportTypes,.reportActions{display:flex;align-items:center;flex-wrap:wrap;gap:7px}
+.reportBar{justify-content:space-between;gap:12px;margin-bottom:18px}
+#reportCenter .reportTypes{gap:2px;padding:4px;background:#e9eef4;border-radius:11px}
+#reportCenter .reportTypes button{border:none;background:transparent;color:#53647a}
+#reportCenter .reportTypes button[aria-pressed=true]{background:white;box-shadow:0 1px 3px #27384b27;color:#182c50;font-weight:600}
+#reportCenter button:hover,.apiEntry:hover,.keySettings button:hover{border-color:#9aaaC4;background:#f0f4fa}
+#reportCenter .reportAI,.keySettings button[type=submit]{background:#314aa4;border-color:#314aa4;color:white}
+#reportCenter .reportAI:hover,.keySettings button[type=submit]:hover{background:#263d93}
+#reportCenter button:disabled,.keySettings button:disabled{opacity:.6;cursor:wait}
+.reportNotice{font-size:14px;color:#334d96;text-align:center;margin:0 auto 12px}
+.reportFields{max-width:808px;margin:0 auto 12px;color:#4e5f77;font-size:13px}
+.reportFields div{display:flex;flex-wrap:wrap;gap:12px;margin-block:12px}
+.reportFields label{display:grid;gap:5px;flex:1}.reportFields input{font:inherit;border:1px solid var(--line);padding:8px;border-radius:6px;min-width:130px}
+.reportFields summary{cursor:pointer}
+.reportNotice:empty{display:none}
+.paperFrame{display:block;margin:0 auto;border:0;width:100%;max-width:812px;min-height:300px}
+.reportSources{max-width:808px;margin:16px auto;color:#53637a;font-size:13px}
+.reportSources summary{cursor:pointer}.reportSources a{display:block;color:#284fa8;margin-top:8px}
+body:has(#reportCenter):has([data-id=reports][aria-pressed=true]) .downloads{display:none}
+body:has([data-id=reports][aria-pressed=true]) .banner{position:sticky;top:0;z-index:5}
+body:has([data-id=reports][aria-pressed=true]) #reportCenter{scroll-margin-top:84px}
+@media(max-width:850px){body:has([data-id=reports][aria-pressed=true]) .orb{display:none}}
+@media(max-width:1120px){.heading{gap:8px}.heading .omni{min-width:0}.heading kbd{display:none}}
+@media(max-width:850px){.rail .dock button span{font-size:11px;white-space:nowrap}.apiEntry{padding:7px 8px;font-size:12px}}
+@media(max-width:560px){.heading .downloads a:not(.primary){display:none}.reportActions{gap:5px}#reportCenter button,#reportCenter select{font-size:12px;padding:7px 8px}.reportTypes{width:100%}#reportCenter .reportTypes button{flex:1;padding-inline:3px}.rail .dock button span{font-size:10px}.heading .sectionName{font-size:16px}.heading .apiEntry svg{display:none}}
+@media(max-width:380px){.heading .downloads a svg{display:none}.rail .dock button,.rail .dock button:last-child{min-width:0;padding-inline:0}.rail .dock button span{font-size:9px}}

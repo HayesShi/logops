@@ -1,0 +1,102 @@
+% !TeX program = xelatex
+% Logops report class, adapted from songwupei/gbt9704-latex v0.1.4
+% https://ctan.org/pkg/gbt9704 (LPPL 1.3c). Original gbt9704.cls:
+% SHA256 f67b2be91da5af97706a9c1d3be27db59d2002dfc66fa70db856f606288977a9
+% Modified work, maintained by the Logops project, LPPL 1.3c.
+% Changes: local font selection, precise type area, recto/verso folios,
+% unsealed drafts and enclosures. No emoji, finance or letterhead dependencies.
+% Edit the document below the class. Compile with XeLaTeX in a fresh directory.
+\begin{filecontents*}{\jobname-logopsgw-v1.cls}
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesClass{\jobname-logopsgw-v1}[2026/12/14 Logops report derivative]
+\LoadClass[article, a4paper, 12pt, oneside]{memoir}
+\RequirePackage[UTF8, scheme=plain, heading=true, fontset=none]{ctex}
+\RequirePackage{fontspec,indentfirst,booktabs,tabularx}
+\IfFontExistsTF{Times New Roman}{\setmainfont{Times New Roman}}{\setmainfont{TeX Gyre Termes}}
+\IfFontExistsTF{FangSong}{
+  \setCJKmainfont{FangSong}[FakeStretch=0.987]
+  \setCJKfamilyfont{zhfs}{FangSong}[FakeStretch=0.987]
+  \setCJKfamilyfont{zhkai}{KaiTi}
+  \setCJKfamilyfont{zhsong}{SimSun}
+  \setCJKsansfont{SimHei}
+}{
+  \setCJKmainfont{FandolFang-Regular.otf}[FakeStretch=0.987]
+  \setCJKfamilyfont{zhfs}{FandolFang-Regular.otf}[FakeStretch=0.987]
+  \setCJKfamilyfont{zhkai}{FandolKai-Regular.otf}
+  \setCJKfamilyfont{zhsong}{FandolSong-Regular.otf}
+  \setCJKsansfont{FandolHei-Regular.otf}
+}
+\IfFontExistsTF{FZXiaoBiaoSong-B05S}
+  {\setCJKfamilyfont{dabiaosong}{FZXiaoBiaoSong-B05S}}
+  {\IfFontExistsTF{方正小标宋简体}
+    {\setCJKfamilyfont{dabiaosong}{方正小标宋简体}}
+    {\ClassWarningNoLine{logopsgw}{Xiao Biao Song unavailable; substitute title font}
+     \IfFontExistsTF{STZhongsong}{\setCJKfamilyfont{dabiaosong}{STZhongsong}}
+       {\setCJKfamilyfont{dabiaosong}{FandolSong-Bold.otf}}}}
+\newcommand{\heiti}{\sffamily}
+\newcommand{\kaishu}{\CJKfamily{zhkai}}
+\newcommand{\fangsong}{\CJKfamily{zhfs}}
+\newcommand{\songti}{\CJKfamily{zhsong}}
+\newcommand{\dabiaosong}{\CJKfamily{dabiaosong}}
+% ------------------ 页面布局 ------------------
+\setstocksize{297mm}{210mm}
+\settrimmedsize{\stockheight}{\stockwidth}{*}
+\settrims{0pt}{0pt}
+\settypeblocksize{225mm}{156mm}{*}
+\setlrmargins{28mm}{*}{1}
+\setulmargins{37mm}{*}{1}
+\checkandfixthelayout[fixed]
+\setlength{\headheight}{0pt}
+\setlength{\headsep}{0pt}
+\setlength{\topmargin}{\dimexpr37mm-1in\relax}
+\setlength{\oddsidemargin}{\dimexpr28mm-1in\relax}
+\setlength{\evensidemargin}{\oddsidemargin}
+\setlength{\textwidth}{156mm}
+\setlength{\textheight}{225mm}
+\setlength{\footskip}{9mm}
+\setlength{\parskip}{0pt}
+\pagestyle{empty}
+\newcommand{\gwfolio}{\begingroup\zihao{4}\songti
+  \ifodd\value{page}\hfill\else\hspace*{1em}\fi
+  \rule[.35em]{1em}{.55pt}\hspace{.45em}{\gwdigits\thepage}\hspace{.45em}\rule[.35em]{1em}{.55pt}%
+  \ifodd\value{page}\hspace*{1em}\else\hfill\fi\endgroup}
+\IfFontExistsTF{SimSun}{\newfontfamily\gwdigits{SimSun}}{\newcommand{\gwdigits}{\rmfamily}}
+\def\ps@logops{\let\@oddhead\@empty\let\@evenhead\@empty
+  \def\@oddfoot{\gwfolio}\let\@evenfoot\@oddfoot}
+\pagestyle{logops}
+\newcommand{\gongwentitle}[1]{{\zihao{2}\dabiaosong\centering
+  \setlength{\baselineskip}{29.1pt}#1\par}}
+\newcommand{\mainreceiver}[1]{%
+  \begingroup\zihao{3}\setlength{\baselineskip}{29.1pt}\noindent #1\par\endgroup
+}
+
+% 单附件（带"附件："前缀）
+% 按 GB/T 9704-2012 7.3.4，正文下空一行编排"附件"
+\newcommand{\attachmentHZ}[1]{%
+  \par\vspace{\baselineskip}\begingroup\zihao{3}\fangsong
+  \setlength{\baselineskip}{29.1pt}\setlength{\parindent}{2\ccwd}
+  附件：#1\par\endgroup
+}
+\newenvironment{gongwenbody}{%
+  \zihao{3}
+  \setlength{\baselineskip}{29.1pt}
+  \setlength{\parindent}{2\ccwd}
+  \setlength{\parskip}{0pt}
+}{}
+\newcommand{\gwhead}[1]{{\heiti #1\par}}
+\newcommand{\gwline}{\vspace{\baselineskip}}
+\newlength{\gwnamewidth}
+\newlength{\gwdatewidth}
+\newcommand{\gwsign}[2]{\par\gwline
+  \settowidth{\gwdatewidth}{\hspace*{2\ccwd}#2}\settowidth{\gwnamewidth}{#1}
+  \ifdim\gwnamewidth<\gwdatewidth\setlength{\gwnamewidth}{\gwdatewidth}\fi
+  \noindent\hfill\begin{minipage}[t]{\gwnamewidth}
+  \setlength{\baselineskip}{29.1pt}\noindent\mbox{#1}\par\noindent\hspace*{2\ccwd}\mbox{#2}\par\end{minipage}\hspace*{2\ccwd}\par}
+\endinput
+\end{filecontents*}
+\documentclass{\jobname-logopsgw-v1}
+\raggedbottom
+\emergencystretch=2em
+\begin{document}
+LOGOPSBODY
+\end{document}

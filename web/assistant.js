@@ -65,6 +65,7 @@ const pctByHour=hourly.map((n,i)=>n?faults[i]/n:-1);
 const quoteCode=cmd=>'\n\n~~~bash\n'+cmd+'\n~~~\n';
 const mdTable=(labels,records)=>[labels,labels.map(()=>'---'),...records].map(row=>'| '+row.join(' | ')+' |').join('\n');
 const targets={
+  reports:['报告中心','reports','#reportCenter'],
   city:['流量之城','home','.trend'],errors:['错误日志','errors','#records'],
   urls:['热门路径','home','[aria-labelledby="url-title"]'],status:['状态码','home','[aria-labelledby="status-title"]'],
   trend:['对比趋势','analysis','#compare'],heat:['错误率热力图','analysis','#heat'],
@@ -96,6 +97,7 @@ function jump(id,fromChat=true){
     panel.append(btn('返回对话',()=>openPanel(true),'backChat','Undo2'));
   }
   if(view!==dest[1])show(dest[1]);
+  if(name==='reports'&&arg)document.querySelectorAll('.reportTypes button')[Number(arg)]?.click();
   if(name==='city'&&arg){
     all('.switch button')[arg[0]==='e'?1:arg[0]==='c'?2:0].click();
     previousHour=Number(arg.slice(1));
@@ -168,7 +170,7 @@ add('分析','correlation','流量与错误相关吗？',()=>{
   return d?'24 个时段的请求量与 5xx 次数的皮尔逊相关系数为 **'+(dot(a,b)/d).toFixed(3)+'**。\n\n'+hourTable([hPeak,fPeak,rPeak])+'\n\n相关性不能证明因果。这里比较的是错误次数，排查时也要看每小时的错误率。':'至少一列没有变化，无法计算相关系数。';
 },['trend','heat']);
 add('分析','paths','热门路径',()=>urls.length?mdTable(['路径','请求','占比'],urls.slice(0,5).map(r=>[r.cells[0].textContent.replace(/[^\p{L}\p{N}./_-]/gu,c=>encodeURIComponent(c).replaceAll('|','%7C')),r.cells[1].textContent,r.cells[2].textContent])):'没有可展示的 URL。',['urls','csv']);
-const routeLabels={home:'流量总览',analysis:'趋势分析',errors:'错误日志',host:'系统运维',bot:'智能助手'};
+const routeLabels={home:'流量总览',analysis:'趋势分析',errors:'错误日志',host:'系统运维',reports:'报告中心',bot:'智能助手'};
 const rail=el('aside','rail');
 rail.append($('.product'),dock);
 document.body.prepend(rail);
@@ -276,7 +278,7 @@ const reset=btn('新对话',()=>{if(!field.disabled){stream.replaceChildren();pr
 const widen=btn('展开',()=>{widen.textContent=dialog.classList.toggle('wide')?'收起':'展开'},'wideChat');
 tools.append(reset,widen);dialog.insertBefore(tools,stream);
 const methods=[
- ['查看趋势','trend'],['错误日志','errors'],['热门路径','urls'],['状态码分布','status'],['错误率热力图','heat'],['下载报表','export'],
+ ['查看趋势','trend'],['错误日志','errors'],['热门路径','urls'],['状态码分布','status'],['错误率热力图','heat'],['双语报告','reports'],['下载报表','export'],
  ...(local?[['主机负载','host'],['数据库状态','db'],['访问日志','logs'],['历史快照','archive']]:[])
 ];
 for(const [label,id] of methods)add('定位','go'+id,label,'',[id]);
@@ -340,6 +342,7 @@ function analyzeQuery(q){
   else if(/容器|健康|服务状态/.test(text))route='services';
   else if(/主机|负载|运维|资源占用/.test(text))route='host';
   else if(/历史|近七天|快照/.test(text))route='archive';
+  else if(/双语|中英|latex|报告中心|流量报告|异常报告|质量报告|分析报告|pdf|ai\s*分析/i.test(text))route='reports:'+(/质量|核验/.test(text)?2:/5xx|异常|错误/.test(text)?1:0);
   else if(/下载|导出|报表文件/.test(text))route='export';
   else if(/热力|错误率|失败率/.test(text))route=h===null?'heat':'heat:'+h;
   else if(/相关性|对比|趋势|曲线/.test(text))route='trend';
@@ -360,6 +363,7 @@ function destination(route){
 }
 async function localReply(info){
   const {route,h,client}=info,name=route?.split(':')[0];
+  if(name==='reports')return '已打开报告中心，可以选择流量、5xx 异常或数据质量报告。';
   if(info.answer)return info.answer;
   if(targets[name]?.[1]==='host'){
     if(!local)return '静态报告没有连接主机。请打开本机运维台查看实时指标。';
@@ -389,7 +393,7 @@ async function ask(q,task=false,explicit=''){
   const action=task||(!search&&!/如何|怎么|为什么|什么是|不要|别|取消|[?？]/.test(q)&&/检查服务|执行巡检|巡检一下|运行巡检|备份|恢复演练|重新生成|生成报告|更新报告|刷新报|镜像对比|轮转|归档|重启|执行部署|恢复服务|修复服务|同步入库/.test(q));
   const route=explicit||info.route||'';
   const routeName=route.split(':')[0];
-  const direct=!!explicit||(!action&&routeName==='city'&&info.h!==null&&!/分析|解释|原因/.test(q))||(!action&&search&&route&&!/分析|解释|原因|为什么/.test(q))||!!info.answer||(!action&&routeName==='errors'&&!/分析|解释|原因/.test(q));
+  const direct=routeName==='reports'||!!explicit||(!action&&routeName==='city'&&info.h!==null&&!/分析|解释|原因/.test(q))||(!action&&search&&route&&!/分析|解释|原因|为什么/.test(q))||!!info.answer||(!action&&routeName==='errors'&&!/分析|解释|原因/.test(q));
   say(q,true);field.value='';field.disabled=true;
   const reply=say('正在查看…');reply.classList.add('pending');dialog.classList.add('hasMessages');
   let timer;
@@ -401,7 +405,7 @@ async function ask(q,task=false,explicit=''){
       finish(reply,content,ids);
       return;
     }
-    const known=['city','trend','heat','errors','status','urls','host','cpu','memory','disk','services','db','web','logs','archive','tasks','home'];
+    const known=['reports','city','trend','heat','errors','status','urls','host','cpu','memory','disk','services','db','web','logs','archive','tasks','home'];
     const suffix='\n请只读回答，末行用 [goto:目标] 指向最相关页面，目标限 '+known.join(',')+' 或 none。不要执行任务。';
     const note=info.h!==null&&info.h!==undefined?'当前所指时段 '+hourText(info.h)+'。':'';
     const query=action?q:(q+note+suffix).length<=360?q+note+suffix:q.slice(0,350)+'（只读，不要执行）';
