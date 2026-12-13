@@ -79,6 +79,14 @@ awk '$9 ~ /^5[0-9][0-9]$/ {n++} END {print n+0}' data/logs/access.log
 
 每天执行的 `./ops.sh daily` 生成报告、入库并归档。保留今天和前六个自然日，重复执行合并前一天及今天可读取的容器日志。Docker 自身的 json-file 缓冲另按每容器 3 × 10 MB 限制。日志量大时，在轮转前已被 Docker 丢弃的内容无法补回。原始输入不参与清理。
 
+## 看板与运维台
+
+总览的楼高反映同一模式下的相对请求量。悬停只切换高亮、机器人和读数。点击「趋势」查看请求与 5xx 的同轴对比，点击某一格错误率可返回相应小时。橙色方格显示该小时 5xx 占该小时全部请求的比例，城市读数的百分比则以当前模式的全天数量为分母。
+
+开源资源保存在 web/vendor，生成报告时连同许可证嵌入 HTML。使用 [Anime.js 3.2.2](https://github.com/juliangarnier/anime) 处理面板与点阵过渡，[uPlot 1.6.31](https://github.com/leeoniya/uPlot) 绘制时间序列，[Lucide 0.468.0](https://github.com/lucide-icons/lucide) 提供图标。[许可文本](web/vendor/LICENSES.txt) 随源码分发。楼群和机器人由项目 Canvas 绘制。
+
+运行随交付包单独提供的 Python 选装助手才有「运维」入口。实时负载来自 Linux 主机，主看板来自本次分析的文件。历史快照按日期归档，有几天就显示几天。操作方法见交付目录的离线运行说明。
+
 ## 实现参考
 
 - 报告采用总览、小时分布、URL 和状态码的阅读顺序，参考 [GoAccess](https://github.com/allinurl/goaccess)。

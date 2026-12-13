@@ -128,5 +128,8 @@ END {
     script = ENVIRON["LOGOPS_JS"]
     while ((rc = getline line < script) > 0) print line
     if (rc < 0) exit 1
-    print "</script></body></html>"
+    print "</script><!--"
+    while ((rc = getline line < ENVIRON["LOGOPS_CREDITS"]) > 0) print line
+    if (rc < 0) exit 1
+    print "--></body></html>"
 }

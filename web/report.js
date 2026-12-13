@@ -1,4 +1,4 @@
-// 数据来自同一份 CSV 生成的可访问表格，无需网络或第三方库。
+// 数据来自同一份 CSV 生成的可访问表格，依赖均已嵌入页面。
 const $ = s => document.querySelector(s);
 const all = s => [...document.querySelectorAll(s)];
 const number = cell => Number(cell.textContent.replaceAll(',', ''));
@@ -16,7 +16,7 @@ chart.prepend(canvas);
 chart.classList.add('drawn');
 const ctx = canvas.getContext('2d');
 let W,H,ratio,base,step,span;
-const pos = i => (i+.5)*step;
+const pos=i=>(i+.5)*step;
 function yAt(index) {
   const i = Math.max(0,Math.min(23,index));
   const j = Math.floor(i), t = i-j, f = t*t*(3-2*t);
@@ -32,7 +32,7 @@ function resize() {
 new ResizeObserver(resize).observe(chart);
 resize();
 let target=hourly.indexOf(peak), x=reduce?target:0,  last=performance.now();
-let pointer=-1, paused=reduce;
+let paused=reduce;
 const labels=hours.map(b=>b.getAttribute('aria-label'));
 all('.switch button').forEach((b,i)=>b.onclick=()=>{
   const prev=peak||1;series=i?faults:hourly;peak=Math.max(...series);levels=levels.map(v=>v*(peak||1)/prev);
@@ -57,10 +57,10 @@ hours.forEach((b,i)=>{
 });
 chart.onpointermove=e=>{
   if(e.pointerType==='touch') return;
-  pointer=(e.clientX-chart.getBoundingClientRect().left)/step-.5;
+  const pointer=(e.clientX-chart.getBoundingClientRect().left)/step-.5;
   if(Math.hypot(e.clientX-chart.getBoundingClientRect().left-botX,e.clientY-chart.getBoundingClientRect().top-botY)>30) selectHour(Math.max(0,Math.min(23,Math.round(pointer))));
 };
-chart.onpointerleave=()=>{pointer=-1};
+
 const toggle=document.createElement('button');
 toggle.className='pause';
 function motion(){
@@ -94,6 +94,13 @@ function skyline(t){
     dot(a,b,i%7===0?1.2:.7,'#fff3e4');
   }
   ctx.globalAlpha=1;
+  const flight=(t%8)/1.8;
+  if(flight<1){
+    const xx=W*(.83-flight*.54),yy=12+flight*68;
+    const tail=ctx.createLinearGradient(xx,yy,xx+85,yy-20);
+    tail.addColorStop(0,'#ccfaff');tail.addColorStop(1,'#9edaff00');
+    line(xx,yy,xx+85,yy-20,tail,1.5);dot(xx,yy,1.9,'#fff');
+  }
   for(let j=0;j<2;j++){
     ctx.fillStyle=j?'#292642':'#48405e';
     for(let i=0;i<W/18;i++){
@@ -103,7 +110,7 @@ function skyline(t){
     }
   }
   for(let i=0;i<24;i++){
-    const a=pos(i),b=yAt(i),w=step*.83,left=a-w/2,h=base-b;
+    const a=pos(i),b=yAt(i),w=step*.865,left=a-w/2,h=base-b;
     const on=i===target;
     const tone=series===faults?'#ff716e':'#8ad7ff';
     ctx.fillStyle=on?'#78452d':'#182541';ctx.fillRect(left,b,w,h);
@@ -123,6 +130,11 @@ function skyline(t){
     line(left,b,left+w,b,on?'#ffcc74':tone,2);ctx.shadowBlur=0;
   }
   line(0,base,W,base,'#ffa469',1);
+  for(let n=0;n<11;n++){
+    const u=(t*42+n*129.48)%W;
+    const a=n%2?u:W-u;
+    line(a,base+3,a+5,base+3,n%2?'#90ebff':'#ff9174',1.5);
+  }
 }
 let botX=0,botY=0;
 function courier(t){
@@ -166,6 +178,7 @@ chart.addEventListener('click',e=>{
   if(Math.hypot(e.clientX-box.left-botX,e.clientY-box.top-botY)<30) document.querySelector('.orb')?.click();
 },true);
 function frame(now) {
+  if(chart.hidden || !chart.clientWidth){if(!paused)requestAnimationFrame(frame);return}
   const dt=Math.min(.05,(now-last)/1000);last=now;
   const t=paused?1:now/1000;
   const diff=target-x;
@@ -282,20 +295,26 @@ function stats(q){
 }
 async function ask(q){
   if(!q||field.disabled)return;
+  if(/sk-[A-Za-z0-9_-]{10,}/.test(q)){field.value='';say('请在密钥设置中连接。');return}
   say(q,true);field.value='';field.disabled=true;
   const reply=say('正在查看…');
+  let timer;
   try{
     if(local){
+      timer=setInterval(()=>progress(reply),1100);
       const r=await fetch('task',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({q})});
       if(!r.ok)throw Error();
       const answer=await r.json();
+      clearInterval(timer);
+      showSteps(reply,answer.steps);
       reply.textContent=answer.message;
+      updateHost();
       if(answer.refresh){
         const link=document.createElement('a');link.href='./';link.textContent='刷新看板';reply.append(' ',link);
       }
     }else reply.textContent=stats(q);
   }catch{reply.textContent='本机助手未响应，请检查启动终端。'}
-  finally{field.disabled=false;field.focus();reply.scrollIntoView({block:'nearest'})}
+  finally{clearInterval(timer);field.disabled=false;field.focus();reply.scrollIntoView({block:'nearest'})}
 }
 for(const q of (local?['检查服务','重新生成报告','备份并恢复演练']:['访问高峰','5xx 高峰','热门路径'])){
   const b=document.createElement('button');b.textContent=q;b.onclick=()=>ask(q);$('.tips').append(b);

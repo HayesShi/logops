@@ -48,7 +48,7 @@ done
 
 work=$(mktemp -d -- "$output/.analyze.XXXXXXXX")
 cleanup() {
-    rm -f -- "$work/stats" "$work/urls" "$work/top" "$work/errors" "$work/report.md" "$work/summary.csv" "$work/index.html"
+    rm -f -- "$work/app" "$work/style" "$work/stats" "$work/urls" "$work/top" "$work/errors" "$work/report.md" "$work/summary.csv" "$work/index.html"
     rmdir -- "$work"
 }
 trap cleanup EXIT
@@ -172,7 +172,9 @@ cat -- "$work/stats" "$work/top" "$work/errors" | ANALYZE_STAGE=$work awk -F '\t
 ' > "$work/report.md"
 
 web_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/web" && pwd)"
-LOGOPS_JS=$web_dir/report.js LOGOPS_REPORT_CSS=$web_dir/report.css \
+cat "$web_dir/vendor/uPlot.min.css" "$web_dir/report.css" "$web_dir/studio.css" > "$work/style"
+cat "$web_dir/vendor/anime.min.js" "$web_dir/vendor/uPlot.iife.min.js" "$web_dir/vendor/icons.js" "$web_dir/report.js" "$web_dir/studio.js" > "$work/app"
+LOGOPS_JS=$work/app LOGOPS_REPORT_CSS=$work/style LOGOPS_CREDITS=$web_dir/vendor/LICENSES.txt \
     awk -F '\t' -f "$web_dir/report.awk" "$work/summary.csv" > "$work/index.html"
 
 chmod 644 -- "$work/report.md" "$work/summary.csv" "$work/index.html"
