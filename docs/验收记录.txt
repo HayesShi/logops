@@ -1,0 +1,65 @@
+Engine 26.1.5+dfsg1 / Compose 2.39.4
+.env 已存在，跳过。
+日志已存在，跳过：/root/logops-dec14/fresh/data/logs/access.log
+初始化完成。
+.env 已存在，跳过。
+日志已存在，跳过：/root/logops-dec14/fresh/data/logs/access.log
+初始化完成。
+.env: OK
+data/logs/access.log: OK
+./check.sh
+巡检通过：磁盘 2%，内存 18.4%，数据库正常，Web 运行于 127.0.0.1:8080。
+nginx
+db healthy
+web healthy
+./analyze.sh --log data/logs/access.log --top 10 --out out
+报告已生成：out/index.html（另含 report.md 和 summary.csv）
+100000 data/logs/access.log
+48
+24999
+HTTP files PASS
+报告已生成：out/index.html（另含 report.md 和 summary.csv）
+NOTICE:  relation "metrics" already exists, skipping
+归档保留 2026-12-08 至 2026-12-14
+./ops.sh rotate
+归档保留 2026-12-08 至 2026-12-14
+total 16
+-rw------- 1 root root 5026 Dec 14 01:38 db.log
+drwx------ 2 root root 4096 Dec 14 01:38 report
+-rw------- 1 root root  381 Dec 14 01:38 web.log
+same-day import: 25037 rows PASS
+./ops.sh backup
+全库备份 .logops/backups/2026-12-14.Dnueuyxm/full.dump
+./ops.sh restore
+full.dump: OK
+2026-12-14T01:38:27+08:00 2026-12-14.Dnueuyxm rows=25037 sha256=e2eebde69f022e8c19974739622f91d5f08868e6ff0a4c08bff15ffa27f785af PASS
+ Container logops14fresh-web-1  Restarting
+ Container logops14fresh-db-1  Restarting
+ Container logops14fresh-db-1  Started
+ Container logops14fresh-web-1  Started
+ Container logops14fresh-db-1  Running
+ Container logops14fresh-web-1  Running
+ Container logops14fresh-db-1  Waiting
+ Container logops14fresh-db-1  Healthy
+ Container logops14fresh-db-1  Waiting
+ Container logops14fresh-web-1  Waiting
+ Container logops14fresh-db-1  Healthy
+ Container logops14fresh-web-1  Healthy
+./ops.sh restore
+full.dump: OK
+2026-12-14T01:38:40+08:00 2026-12-14.Dnueuyxm rows=25037 sha256=e2eebde69f022e8c19974739622f91d5f08868e6ff0a4c08bff15ffa27f785af PASS
+ Container logops14fresh-web-1  Stopping
+ Container logops14fresh-web-1  Stopped
+[2026-12-14 01:38:43 +0800] Web 容器未运行。
+[2026-12-14 01:38:44 +0800] web 健康检查未通过。
+[2026-12-14 01:38:43 +0800] Web 容器未运行。
+[2026-12-14 01:38:44 +0800] web 健康检查未通过。
+./check.sh
+巡检通过：磁盘 2%，内存 20.3%，数据库正常，Web 运行于 127.0.0.1:8080。
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            BuildKit is currently disabled; enable it by removing the DOCKER_BUILDKIT=0
+            environment-variable.
+
+sha256:aa4ab1d47a04160eb19269c8d31924303046d1ef5b1fd5ba9dde6c53c098103e
+Debian 单阶段 160834139 B → Alpine 多阶段 53928463 B
+PASS

@@ -1,12 +1,20 @@
 # Logops 日志分析服务
 
-Logops 用 Bash 分析 Nginx Combined 访问日志，生成浏览器报告、Markdown 和 CSV。Docker Compose 运行 Nginx，在本机提供报告入口。
+Logops 用 Bash 分析 Nginx Combined 访问日志，生成浏览器报告、Markdown 和 CSV。Nginx 在本机发布报告，PostgreSQL 按运行日期保存指标。
 
 ## 快速开始
 
 适用环境为 Ubuntu 22.04、Docker 24 和 Compose v2。当前用户需能运行 `docker ps`。
 
-离线演示时先用 `docker load -i nginx-base.tar.gz` 导入随项目交付的镜像。联网环境可以执行 `docker pull ghcr.io/nginx/nginx-unprivileged:1.28-alpine`。
+在离线包目录预先导入镜像，进入新克隆的目录再执行下面三条命令。演示 Makefile 需预装 GNU Make。已有项目升级时请把 `.env.example` 新增字段补入原 `.env`，保留旧密码。
+
+```bash
+docker load -i nginx-base.tar.gz
+docker load -i postgres-base.tar.gz
+docker load -i baseline.tar.gz  # 仅体积对比用
+git clone logops.bundle logops
+cd logops
+```
 
 ```bash
 ./init.sh
@@ -28,10 +36,22 @@ Logops 用 Bash 分析 Nginx Combined 访问日志，生成浏览器报告、Mar
 
 ## 项目结构
 
-- 根目录的五个 Bash 脚本负责初始化、样例日志、分析、部署和巡检。
+- 六个 Bash 脚本负责初始化、样例日志、分析、部署、巡检与归档恢复。
 - `conf/` 包含 Nginx 配置和 cron 模板。`compose.yml` 定义服务、端口和只读挂载。
 - `web/` 单独保存 HTML 渲染和样式。生成的 HTML 自带样式，断网也能打开。
 - `data/logs/` 保存输入，`out/` 保存生成结果。设计与验收过程见[设计报告](docs/设计报告.md)。
+
+## 五项选做
+
+| 功能 | 现场操作 | 查看结果 |
+| --- | --- | --- |
+| 多阶段构建 | `make compare` | 比较同配置的 Debian 与 Alpine Web 镜像，后者必须小于 100 MB |
+| 七天轮转 | `make rotate` | `ls -R .logops/history`，按日期查看 Web、数据库日志和报告 |
+| 全库恢复 | `make backup && make restore` | `tail -1 .logops/restore.log` 显示临时库行数、全表 SHA-256 与 PASS |
+| 静态看板 | `make report` | 打开 `out/index.html`，点柱子或按左右键切换小时，筛选 5xx 预览 |
+| Makefile | `make build`、`make up`、`make check`、`make report` | 分别构建、初始化并部署、巡检、重新生成三份文件 |
+
+`./ops.sh sync` 把当前 CSV 写入数据库，同日重跑在事务内替换当天快照。`make backup` 将 logops 全库保存到 `.logops/backups/`。`make restore` 先检查备份文件，再还原到独立临时库，比对排序后的全部业务数据，最后删除临时库。原库持续可用。备份单独保留，不随日报删除。
 
 ## 验收演示
 
@@ -40,7 +60,7 @@ Logops 用 Bash 分析 Nginx Combined 访问日志，生成浏览器报告、Mar
 3. 执行下面的分析和核对命令，对照报告首页的三个核心数值。
 4. 执行 `./deploy.sh`，查看 `docker compose ps`，再打开部署地址。
 5. 执行 `docker compose stop web`，运行 `./check.sh` 并核对退出码 1 和 `out/alert.log`。再用 `./deploy.sh` 恢复服务。
-6. 用 `docker inspect` 查看只读挂载。重启后再次访问报告，核对日志和报表仍可读取。
+6. 执行 `docker inspect -f '{{json .Mounts}}' $(docker compose ps -q web db)`，查看 Web 只读挂载和数据库命名卷。重启后再打开看板并执行恢复演练。不要执行 `docker compose down -v`，它会删除数据库卷。
 
 ```bash
 ./analyze.sh --log data/logs/access.log --top 10 --out out
@@ -51,11 +71,13 @@ awk '$9 ~ /^5[0-9][0-9]$/ {n++} END {print n+0}' data/logs/access.log
 
 ## 设计取舍
 
-分析和巡检独立成脚本，便于分别调度和核对。Nginx 只负责发布生成结果，日志和报告留在宿主机，重建容器不会清除。巡检按课设要求在磁盘超过 80% 或内存超过 90% 时告警。
+分析和巡检独立成脚本，便于分别调度和核对。Nginx 只发布静态文件，PostgreSQL 只在内部网络保存历史数据。Compose 等数据库健康后启动 Web。日志、报告和数据库卷独立保存，重建容器后仍可读取。巡检按课设要求在磁盘超过 80% 或内存超过 90% 时告警。
 
 ## 定时任务
 
 `conf/logops.crontab` 提供每天 01:00 生成报告和每五分钟巡检。将其中的 `/opt/logops` 替换为本项目的绝对路径，再把任务加入具备 Docker 权限的用户的 `crontab`。
+
+每天执行的 `./ops.sh daily` 生成报告、入库并归档。保留今天和前六个自然日，重复执行合并前一天及今天可读取的容器日志。Docker 自身的 json-file 缓冲另按每容器 3 × 10 MB 限制。日志量大时，在轮转前已被 Docker 丢弃的内容无法补回。原始输入不参与清理。
 
 ## 实现参考
 
