@@ -51,7 +51,7 @@ for(let i=0;i<24;i++){
   $('#heat').append(cell);
 }
 function makeGraph(selector,data,names,live){
-  const el=$(selector),palette=['#198971','#df684a','#7169d4'];
+  const el=$(selector),palette=['#486d90','#d75036','#998150'];
   const options={width:Math.max(230,el.clientWidth),height:265,legend:{show:false},cursor:{drag:{x:false,y:false}},
     scales:{x:live?{time:false,range:(u,min,max)=>[Math.min(min,max-60),max+1]}:{time:false},y:{range:live?[0,100]:(u,min,max)=>[0,Math.max(1,max*1.12)]}},
     series:[{},...names.map((label,i)=>({label,stroke:palette[i],width:2.5,fill:palette[i]+'12',points:{show:true,size:5}}))],

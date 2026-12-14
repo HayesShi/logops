@@ -99,11 +99,8 @@ stage='读取 Web 端口'
 binding=$("${candidate[@]}" port web "$(sed -n 's/^APP_PORT=//p' .env)")
 port=${binding##*:}
 [[ $port =~ ^[0-9]+$ ]]
-stage=生成报告
-# 将生成文件保留为普通可读文件，供非 root Web 容器读取。
-(umask 022; ./analyze.sh --log data/logs/access.log --top 10 --out out)
-stage=保存每日统计
-./ops.sh sync
+stage=生成报告并保存每日统计
+./ops.sh publish
 stage=保存部署记录
 mv -f -- "$new_config" "$good_config"
 printf '部署完成：http://127.0.0.1:%s/report/\n' "$port"

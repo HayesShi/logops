@@ -63,3 +63,19 @@ DEPRECATED: The legacy builder is deprecated and will be removed in a future rel
 sha256:aa4ab1d47a04160eb19269c8d31924303046d1ef5b1fd5ba9dde6c53c098103e
 Debian 单阶段 160834139 B → Alpine 多阶段 53928463 B
 PASS
+
+2026-12-14 追加复测（Debian 13 / WSL，Docker 26.1.5，Compose 2.39.4）
+独立 Compose 项目 logopsaudit27，端口 28327。下列耗时为本机缓存镜像的复测。
+再次 init.sh，.env 和 access.log 的 SHA-256 均未变化。Compose 配置检查通过。
+deploy.sh 一次复测用时 17 秒。db healthy，web healthy。容器内 Web 用户 nginx。
+make verify 通过。100000 行，48 个独立 IP，8333 个 4xx，24999 个 5xx。
+独立拆分日志时刻，288 个五分钟组的请求、4xx、5xx 与 HTML 数据逐项一致。
+原文与 gzip 三个输出逐字节一致。损坏 gzip 保留已生成的文件。异常行、空日志通过。
+浏览器离线复测：12:00 至 13:00 的 503 为 700，404 为 350。12:30 起五分钟和十五分钟的 5xx 分别为 207、519。
+两天按日期筛选的 404 合计 8333。Chrome 320 至 1440 像素宽度检查通过。助手表格、公式、站内跳转可离线使用。
+Web 停止、报表缺失、首页过期三种故障分开注入，check.sh 各返回 1，恢复后为 0。
+模拟数据库写入失败：仅在测试脚本副本中改用 Top 1 并在 COMMIT 前触发除零，事务失败，三份已发布文件 SHA-256 不变。
+巡检指标 logops_check_success 1，logops_http_success 1。本机 8080 服务的 HTML 与源文件一致。
+备份恢复 25061 行，sha256=e13c9170837bbb0fe92ba189795c968859ab3208991d0664c6f3ab122a6b0820 PASS
+镜像对照 160834139 B → 53928463 B。七天归档和 daily 执行通过。
+八个 shell 脚本通过 ShellCheck。使用独立模拟任务表测试空表、重复安装、移除和保留无关任务，未更改本机 crontab。

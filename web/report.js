@@ -15,7 +15,7 @@ const trend=$('.trend'),topLine=trend.querySelector('.card-head');
 const selectedTime=topLine.querySelector('output');
 const labels=hours.map(b=>b.getAttribute('aria-label'));
 const hh=i=>String(i).padStart(2,'0')+':00';
-const scaleColor=()=>series===hourly?'#53e6d0':series===faults?'#ff907e':'#f7c66c';
+const scaleColor=()=>series===hourly?'#587993':series===faults?'#d75036':'#ce8624';
 plotArea.className='plotArea';
 chart.before(plotArea);plotArea.append(topLine,chart);
 chart.classList.add('drawn');
@@ -35,19 +35,21 @@ const marks=['其他响应','4xx','5xx'].map((text,j)=>{
 });
 const totalForSlice=$('.slice strong');
 function windowStats(i){
-  selectedTime.textContent=hh(i)+' – '+hh(i+1);
-  totalForSlice.textContent=fmt(hourly[i]);
-  const counts=[hourly[i]-clients[i]-faults[i],clients[i],faults[i]];
+  const [total,client,server]=bucket(i,minute);
+  const end=(minute??0)+(minute===null?60:granularity);
+  selectedTime.textContent=periodLabel(i,minute??0)+' – '+periodLabel(i+Math.floor(end/60),end%60);
+  totalForSlice.textContent=fmt(total);
+  const counts=[total-client-server,client,server];
   marks.forEach(({item,bar},j)=>{
-    const pct=hourly[i]?counts[j]*100/hourly[i]:0;
+    const pct=total?counts[j]*100/total:0;
     bar.style.width=pct+'%';
     item.querySelector('b').textContent=fmt(counts[j]);
-    item.querySelector('small').textContent=hourly[i]?pct.toFixed(2)+'%':'—';
+    item.querySelector('small').textContent=total?pct.toFixed(2)+'%':'—';
   });
 }
 const pos=i=>(i+.5)*step;
 let W=0,H=0,step=0,widthScale=1,frameId=0;
-const pad=()=>W<500?33:48;
+const pad=()=>W<500?42:52;
 function resize(){
   W=chart.clientWidth; H=chart.clientHeight;if(!W||!H)return;
   widthScale=Math.min(2,window.devicePixelRatio||1);
@@ -60,68 +62,70 @@ function resize(){
 function refresh(){
   if(!frameId)frameId=requestAnimationFrame(()=>{frameId=0;drawTrace()});
 }
-// Piecewise Hermite interpolation with slope limiting keeps each segment within its observations.
-function smoothTrace(points){
-  const p=new Path2D(),diff=points.slice(1).map((n,i)=>n-points[i]);
-  const slopes=points.map((n,i)=>{
-    if(i===0)return diff[0];if(i===23)return diff[22];
-    const a=diff[i-1],b=diff[i];
-    return a*b>0?2*a*b/(a+b):0;
-  });
-  p.moveTo(pos(0),points[0]);
-  for(let i=1;i<24;i++)p.bezierCurveTo(pos(i-1)+step/3,points[i-1]+slopes[i-1]/3,pos(i)-step/3,points[i]-slopes[i]/3,pos(i),points[i]);
-  return p;
+// Each column is an observed count. Bin widths narrow to five minutes on wide screens.
+const bins=$('main').dataset.bins.split(';').map(s=>s.split(',').map(Number));
+let granularity=innerWidth>760?5:60,minute=null;
+const gran=document.createElement('select');
+gran.setAttribute('aria-label','统计粒度');
+for(const n of [5,15,60])gran.add(new Option(n===60?'1 小时':n+' 分钟',String(n)));
+gran.value=String(granularity);
+gran.onchange=()=>{granularity=+gran.value;hold(false);focusPeak()};
+topLine.append(gran);
+const periodLabel=(h,m)=>String(h).padStart(2,'0')+':'+String(m).padStart(2,'0');
+function bucket(h,m){
+  if(m===null)return [hourly[h],clients[h],faults[h]];
+  const start=h*12+m/5,values=[0,0,0];
+  for(let n=start;n<start+granularity/5;n++)bins[n].forEach((v,i)=>values[i]+=v);
+  return values;
+}
+function focused(){return series===hourly?0:series===clients?1:2}
+function focusPeak(){
+  let best=-1,bestHour=0,bestMinute=null;
+  for(let t=0;t<1440;t+=granularity){
+    const h=Math.floor(t/60),m=t%60,v=bucket(h,m)[focused()];
+    if(v>best){best=v;bestHour=h;bestMinute=m}
+  }
+  selectHour(bestHour,granularity===60?null:bestMinute);
 }
 function drawTrace(){
   if(!W||!H)return;
-  const floor=H-29,top=34,range=floor-top;
-  const unit=10**Math.floor(Math.log10(Math.max(1,peak/4)));
-  const tick=Math.ceil(Math.max(1,peak/4)/unit)*unit;
-  const ceiling=tick*4,ink=scaleColor();
-  const ys=series.map(n=>floor-n*range/ceiling);
-  const x=pos(target),y=ys[target],end=step*24;
+  const floor=H-27,top=21,range=floor-top,end=step*24,per=60/granularity;
+  const data=Array.from({length:24*per},(_,i)=>bucket(Math.floor(i/per),i%per*granularity));
+  const max=Math.max(1,...data.map(r=>r[focused()]));
+  const unit=10**Math.floor(Math.log10(max/4));
+  const tick=Math.max(1,Math.ceil(max/(4*unit))*unit),scale=range/(tick*4);
   ctx.clearRect(0,0,W,H);ctx.save();ctx.translate(pad(),0);
-  const line=(a,b,c,d,color,w=1)=>{
-    ctx.beginPath();ctx.moveTo(a,b);ctx.lineTo(c,d);ctx.strokeStyle=color;ctx.lineWidth=w;ctx.stroke();
-  };
-  const circle=(u,v,r,c)=>{
-    ctx.beginPath();ctx.arc(u,v,r,0,2*Math.PI);ctx.fillStyle=c;ctx.fill();
-  };
   ctx.font='12px Consolas,monospace';ctx.textAlign='right';
   for(let i=0;i<=4;i++){
-    const v=Math.round(floor-i*range/4)+.5,n=tick*i;
-    ctx.fillStyle='#9aadb2';ctx.fillText(n>=1000&&n%100===0?n/1000+'k':fmt(n),-10,v+4);
-    ctx.setLineDash(i?[3,4]:[]);line(0,v,end,v,'#ffffff26');
+    const v=Math.round(floor-i*range/4),n=tick*i;
+    ctx.fillStyle='#69717a';ctx.fillText(n>=1000000?+(n/1000000).toFixed(1)+'M':n>=1000?+(n/1000).toFixed(1)+'k':fmt(n),-10,v+4);
+    ctx.fillStyle='#e5e5e1';ctx.fillRect(0,v,end,1);
   }
-  ctx.setLineDash([]);
-  for(let i=0;i<24;i+=3)line(pos(i),top,pos(i),floor,'#ffffff0d');
-  const path=smoothTrace(ys),fill=new Path2D(path);
-  fill.lineTo(pos(23),floor);fill.lineTo(pos(0),floor);fill.closePath();
-  const gradient=ctx.createLinearGradient(0,top,0,floor);
-  gradient.addColorStop(0,ink+'53');gradient.addColorStop(.64,ink+'1d');gradient.addColorStop(1,ink+'03');
-  ctx.fillStyle=gradient;ctx.fill(fill);
-  // Tonal contour lines share the exact profile, without creating a second data series.
-  ctx.save();ctx.clip(fill);
-  for(let i=1;i<=30;i++){
-    const t=i/31;
-    ctx.setTransform(widthScale,0,0,widthScale*(1-t),pad()*widthScale,floor*t*widthScale);
-    ctx.lineWidth=.85;ctx.strokeStyle=ink+(Math.round(71*(1-t)+6)).toString(16).padStart(2,'0');ctx.stroke(path);
-  }
-  ctx.restore();
-  ctx.save();ctx.shadowColor=ink+'77';ctx.shadowBlur=11;ctx.strokeStyle=ink;ctx.lineWidth=2.3;ctx.stroke(path);ctx.restore();
-  const glow=ctx.createLinearGradient(0,y,0,floor+1);
-  glow.addColorStop(0,ink+'44');glow.addColorStop(1,ink+'00');
-  ctx.fillStyle=glow;ctx.fillRect(x-step/2,y,step,floor-y);
-  ctx.setLineDash([3,4]);line(x,y,x,floor,ink+'b0');ctx.setLineDash([]);
-  circle(x,y,11,ink+'30');circle(x,y,5.5,ink);circle(x,y,3,'#102426');
-  const value=(locked?'• ':'')+fmt(series[target]);
-  ctx.font='600 12px Consolas,monospace';ctx.textAlign='center';
-  const tw=ctx.measureText(value).width+19;
-  const left=Math.max(0,Math.min(end-tw,x-tw/2)),cy=Math.max(0,y-34);
-  ctx.fillStyle=ink;ctx.beginPath();ctx.roundRect(left,cy,tw,23,5);ctx.fill();
-  ctx.fillStyle='#102224';ctx.fillText(value,left+tw/2,cy+16);
+  const bw=step/per,start=target*per+(minute===null?0:minute/granularity),count=minute===null?per:1;
+  ctx.fillStyle='#e8edf4';ctx.fillRect(start*bw,top-6,count*bw,range+6);
+  const gap=Math.min(3,bw*.22),colors=['#587993','#e3aa57','#d75036'];
+  data.forEach(([total,c,e],i)=>{
+    const active=i>=start&&i<start+count;
+    const parts=focused()===0?[total-c-e,c,e]:focused()===1?[0,c,0]:[0,0,e];
+    let bottom=floor;
+    parts.forEach((n,j)=>{
+      if(!n)return;
+      const height=n*scale;
+      ctx.fillStyle=active?['#193b59','#b16e00','#ad290e'][j]:colors[j];
+      ctx.fillRect(i*bw+gap/2,bottom-height,bw-gap,height);bottom-=height;
+    });
+  });
+  const x=(start+count/2)*bw;
+  ctx.fillStyle='#162e42';ctx.fillRect(Math.round(x),top-7,1,range+8);
+  ctx.beginPath();ctx.moveTo(x-4,top-9);ctx.lineTo(x+4,top-9);ctx.lineTo(x,top-4);ctx.fill();
   ctx.restore();
 }
+function pointerMinute(b,e){
+  if(granularity===60||!e.clientX&&e.type==='click'&&!e.detail)return null;
+  const rect=b.getBoundingClientRect();
+  return Math.max(0,Math.min(60-granularity,Math.floor((e.clientX-rect.left)/rect.width*60/granularity)*granularity));
+}
+
 let locked=false;
 function hold(value){
   locked=value;
@@ -131,26 +135,34 @@ function hold(value){
 }
 hold(false);
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&locked)hold(false)});
-function selectHour(i){
+function selectHour(i,m=null){
+  minute=m;
   target=i;windowStats(i);
-  const drill=$('.hourDrill');if(drill)drill.textContent=series===clients?'查看状态码分布 ↗':'查看 '+hh(i)+' 的 5xx ↗';
+  const drill=$('.hourDrill');if(drill)drill.textContent='查看 '+fmt(bucket(i,m)[series===clients?1:2])+(series===clients?' 条 4xx':' 条 5xx')+' 记录 →';
   hours.forEach((b,j)=>b.setAttribute('aria-pressed',String(j===i)));
   refresh();
 }
-all('.timeNav button').forEach((b,i)=>b.onclick=()=>selectHour((target+(i?1:23))%24));
+all('.timeNav button').forEach((b,i)=>{
+  b.setAttribute('aria-label',i?'下一时段':'上一时段');
+  b.onclick=()=>{
+    const delta=minute===null?60:granularity;
+    const t=(target*60+(minute??0)+(i?delta:-delta)+1440)%1440;
+    hold(true);selectHour(Math.floor(t/60),delta===60?null:t%60);
+  };
+});
 all('.switch button').forEach((b,i)=>b.onclick=()=>{
   hold(false);
   series=[hourly,faults,clients][i];peak=Math.max(...series);
   trend.style.setProperty('--trace',scaleColor());
   all('.switch button').forEach(el=>el.setAttribute('aria-pressed',String(el===b)));
   hours.forEach((el,k)=>el.setAttribute('aria-label',i?hh(k)+' · '+b.textContent+' · '+fmt(series[k])+' 次':labels[k]));
-  selectHour(series.indexOf(peak));
+  focusPeak();
 });
 hours.forEach((b,i)=>{
   b.onfocus=()=>selectHour(i);
-  b.onpointerdown=()=>{b.wasLocked=locked&&i===target};
-  b.onclick=e=>{hold(e.detail?!b.wasLocked:!locked);selectHour(i)};
-  b.onpointerenter=e=>{if(!locked&&e.pointerType==='mouse')selectHour(i)};
+  b.onpointerdown=e=>{b.wasLocked=locked&&i===target&&minute===pointerMinute(b,e)};
+  b.onclick=e=>{hold(e.detail?!b.wasLocked:!locked);selectHour(i,pointerMinute(b,e))};
+  b.onpointermove=b.onpointerenter=e=>{if(!locked&&e.pointerType==='mouse'){const m=pointerMinute(b,e);if(target!==i||m!==minute)selectHour(i,m)}};
   b.onkeydown=e=>{
     if(['ArrowLeft','ArrowRight'].includes(e.key)){
       e.preventDefault();hours[(i+(e.key==='ArrowLeft'?23:1))%24].focus();
@@ -158,49 +170,15 @@ hours.forEach((b,i)=>{
   };
 });
 new ResizeObserver(resize).observe(chart);
-resize();selectHour(target);
+resize();focusPeak();
 
-// 状态码圆环和路径排行使用实际请求数，明细表始终保留。
-const colors=['#df6655','#ab473e','#f29a87','#923b3c'];
+// Request and status tables remain accessible without chart rendering.
 const codesTable=$('#status-title').closest('section'), pathsTable=$('#url-title').closest('section');
 const rowsOf=card=>[...card.querySelectorAll('tbody tr')].filter(r=>r.cells.length===3);
 const items=rowsOf(codesTable), urls=rowsOf(pathsTable);
-if(items.length){
-  const ring=document.createElement('div');
-  ring.className='ring';
-  const layout=document.createElement('div');
-  layout.className='breakdown';
-  const table=codesTable.querySelector('.table-wrap');
-  codesTable.append(layout);layout.append(ring,table);
-  const total=hourly.reduce((a,b)=>a+b,0);
-  let start=0;
-  const arcs=items.map((r,i)=>{
-    const qty=number(r.cells[1]),end=start+360*qty/total;
-    const family=r.cells[0].textContent[0];
-    const color=({'1':'#96b8cd','2':'#179a87','3':'#7795a4','4':'#e6a541'})[family]||colors[i%colors.length];
-    r.style.setProperty('--c',color);
-    const arc=color+' '+start+'deg '+end+'deg';
-    start=end;
-    return arc;
-  });
-  function focus(row){
-    ring.replaceChildren();
-    const text=document.createElement('strong'),label=document.createElement('span');
-    text.textContent=row?row.cells[2].textContent:fmt(total);
-    label.textContent=row?'HTTP '+row.cells[0].textContent:'请求总数';
-    ring.append(text,label);
-    ring.style.background='conic-gradient('+arcs.map((s,i)=>row&&items[i]!==row?s.replace(/^#[a-f0-9]+/,'#e6eeec'):s).join(',')+')';
-  }
-  focus(null);
-  for(const r of items){
-    r.tabIndex=0;r.onfocus=r.onpointerenter=()=>focus(r);
-    r.onblur=r.onpointerleave=()=>focus(null);
-  }
-}
-if(urls.length) for(const r of urls){
-  const meter=document.createElement('i');
-  meter.style.width=100*number(r.cells[1])/number(urls[0].cells[1])+'%';
-  r.cells[0].append(meter);
+for(const row of items){
+  const code=row.cells[0].textContent;
+  row.style.setProperty('--c',code.startsWith('5')?'#d75036':code.startsWith('4')?'#da9a39':'#587993');
 }
 const filter = document.querySelector('.errors h2');
 const rows = [...document.querySelectorAll('.errors tbody tr')];

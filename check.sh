@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-    printf '用法：%s [--help]\n巡检磁盘、内存、Web 容器和端口。\n' "${0##*/}"
+    printf '用法：%s [--help]\n巡检主机、容器、端口、数据库和报表可用性，输出 .logops/check.prom。\n' "${0##*/}"
 }
 
 case "${#}:${1-}" in
@@ -17,6 +17,7 @@ if ! mkdir -p out; then
     exit 1
 fi
 
+export LC_ALL=C
 status=0
 alert() {
     local message
@@ -67,6 +68,62 @@ for service in db web; do
         alert "$service 健康检查未通过。"
     fi
 done
+# Probe through the published host port. A healthy nginx alone cannot prove reports are readable.
+http_ok() {
+    # Positional arguments are expanded by the child shell.
+    # shellcheck disable=SC2016
+    timeout 6 bash -c '
+        exec 3<>"/dev/tcp/127.0.0.1/$1" || exit 1
+        printf "GET %s HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n" "$2" >&3
+        IFS= read -r status <&3 || exit 1
+        [[ $status == "HTTP/1."?" 200 "* ]] || exit 1
+        while IFS= read -r header <&3 && [[ $header != $3 ]]; do :; done
+        IFS= read -r first <&3 || exit 1
+        [[ $first == "$4"* ]] || exit 1
+        cat <&3 >/dev/null
+    ' bash "$1" "$2" $'\r' "$3"
+}
+web_ok=0
+age=-1
+limit=$(sed -n 's/^REPORT_MAX_AGE_HOURS=//p' .env 2>/dev/null || :)
+limit=${limit:-26}
+if [[ ! $limit =~ ^[1-9][0-9]{0,4}$ ]]; then
+    alert 'REPORT_MAX_AGE_HOURS 配置无效。'
+elif modified=$(stat -c %Y out/index.html 2>/dev/null); then
+    age=$(( $(date +%s) - modified ))
+    if (( age < 0 || age > limit * 3600 )); then alert "报告时间异常，距今 ${age} 秒，上限 ${limit} 小时。"; fi
+else
+    alert '报告首页不存在。'
+fi
+port=$(sed -n 's/^WEB_PORT=//p' .env 2>/dev/null || :)
+if [[ ${binding:-} == "127.0.0.1:$port" && $port =~ ^[0-9]{1,5}$ ]]; then
+    if http_ok "$port" /healthz ok && http_ok "$port" /report/ '<!doctype html>' &&
+        http_ok "$port" /report/summary.csv 'metric,key,count,' && http_ok "$port" /report/report.md '# 访问日志分析'; then
+        web_ok=1
+    else
+        alert "端口 $port 的健康页或报表访问失败。"
+    fi
+else
+    alert '实际发布端口与 .env 不一致或尚未绑定。'
+fi
+if ! docker compose exec -T db psql -XqAt -U postgres -d logops -v ON_ERROR_STOP=1 \
+        -c 'SELECT 1 FROM metrics LIMIT 1' | grep -qx 1; then
+    alert '数据库未能读出指标记录。'
+fi
+# A local Prometheus textfile collector can read this file. No endpoint or secrets are exposed.
+publish() (
+    umask 077
+    mkdir -p .logops || return 1
+    file=$(mktemp .logops/check.XXXXXX) || return 1
+    trap 'rm -f -- "$file"' EXIT
+    {
+        printf 'logops_check_success %d\nlogops_http_success %d\n' "$((1-status))" "$web_ok"
+        printf 'logops_report_age_seconds %s\nlogops_last_check_timestamp_seconds %s\n' "$age" "$(date +%s)"
+        printf 'logops_disk_usage_percent %s\nlogops_memory_usage_percent %s\n' "${disk:-NaN}" "${mem_percent:-NaN}"
+    } > "$file" && mv -fT "$file" .logops/check.prom
+)
+if ! publish; then alert '巡检指标写入失败。'; fi
+
 if (( status == 0 )); then
     printf '巡检通过：磁盘 %s%%，内存 %s%%，数据库正常，Web 运行于 %s。\n' "$disk" "$mem_percent" "$binding"
 fi

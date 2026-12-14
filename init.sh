@@ -15,7 +15,7 @@ fi
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 trap 'printf "初始化失败（第 %s 行）\n" "$LINENO" >&2' ERR
 
-for dependency in bash docker awk flock; do
+for dependency in bash docker awk flock grep sed sort gzip timeout stat base64 sha256sum mktemp date cut df od head cat tr cmp wc; do
     if ! command -v "$dependency" >/dev/null; then
         printf '缺少依赖：%s\n' "$dependency" >&2
         exit 1

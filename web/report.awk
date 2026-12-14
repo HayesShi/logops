@@ -81,7 +81,7 @@ END {
     print "<header class=\"banner\"><div class=\"shell heading\">"
     print "<div><div class=\"product\"><i></i> Logops</div><h1>访问分析</h1></div>"
     print "<nav class=\"downloads\" aria-label=\"导出\"><a href=\"report.md\" download>Markdown ↓</a><a class=\"primary\" href=\"summary.csv\" download>CSV ↓</a></nav></div></header>"
-    printf "<main class=\"shell\" data-invalid=\"%d\" data-valid=\"%d\" data-range=\"%s\" data-ips=\"%s\">\n", invalid, total,html(ENVIRON["LOGOPS_DATES"]),html(ENVIRON["LOGOPS_IPS"])
+    printf "<main class=\"shell\" data-invalid=\"%d\" data-valid=\"%d\" data-bins=\"%s\" data-range=\"%s\" data-ips=\"%s\">\n", invalid, total,html(ENVIRON["LOGOPS_BINS"]),html(ENVIRON["LOGOPS_DATES"]),html(ENVIRON["LOGOPS_IPS"])
     if (invalid) printf "<p>已跳过 %s 行无效记录</p>", integer(invalid)
     print "<dl class=\"metrics\" aria-label=\"关键指标\">"
     metric("有效请求", total, "", "")

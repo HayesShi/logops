@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-    printf '用法：%s --log 文件 --top 正整数 --out 目录\n' "${0##*/}"
+    printf '用法：%s --log 文件或.gz --top 正整数 --out 目录\n' "${0##*/}"
 }
 
 usage_error() {
@@ -48,7 +48,7 @@ done
 
 work=$(mktemp -d -- "$output/.analyze.XXXXXXXX")
 cleanup() {
-    rm -f -- "$work/range" "$work/app" "$work/style" "$work/stats" "$work/urls" "$work/top" "$work/errors" "$work/report.md" "$work/summary.csv" "$work/index.html"
+    rm -f -- "$work/range" "$work/client" "$work/app" "$work/style" "$work/stats" "$work/urls" "$work/top" "$work/errors" "$work/report.md" "$work/summary.csv" "$work/index.html"
     rmdir -- "$work"
 }
 trap cleanup EXIT
@@ -56,13 +56,19 @@ trap 'fail "处理过程中出错（第 $LINENO 行）"' ERR
 export LC_ALL=C
 
 # Nginx combined 格式采用默认日志转义，字段中的双引号记录为 \x22。
-ANALYZE_STAGE=$work awk '
+read_log() {
+    if [[ $log_file == *.gz ]]; then gzip -dc -- "$log_file"
+    else cat -- "$log_file"; fi
+}
+read_log | ANALYZE_STAGE=$work awk '
     BEGIN {
         OFS = "\t"
         urls_file = ENVIRON["ANALYZE_STAGE"] "/urls"
         error_file = ENVIRON["ANALYZE_STAGE"] "/errors"
         printf "%s", "" > urls_file
         print "error_5xx" > error_file
+        client_file = ENVIRON["ANALYZE_STAGE"] "/client"
+        printf "%s", "" > client_file
     }
     {
         pieces = split($0, quoted, "\"")
@@ -87,6 +93,10 @@ ANALYZE_STAGE=$work awk '
         codes[status]++
         h = substr(stamp, 14, 2) + 0
         hours[h]++
+        slot = h * 12 + int(substr(stamp,17,2)/5)
+        bucket[slot]++
+        if (status ~ /^5/) server5[slot]++
+        if (status ~ /^4/) client4[slot]++
         if (!seen[h,ip]++) hourly_ips[h]++
         m = index("JanFebMarAprMayJunJulAugSepOctNovDec",substr(stamp,5,3))
         if (m && (m-1)%3 == 0) {
@@ -101,6 +111,7 @@ ANALYZE_STAGE=$work awk '
             url = request[2]
             urls[url]++
         }
+        if (status ~ /^4/) print substr(stamp, 2) " " substr(header[5], 1, 5), ip, method, url, status > client_file
         if (status ~ /^5/) {
             time = substr(stamp, 2) " " substr(header[5], 1, 5)
             print "error_5xx", time, 1, ip, method, url, status > error_file
@@ -110,6 +121,7 @@ ANALYZE_STAGE=$work awk '
         info = ENVIRON["ANALYZE_STAGE"] "/range"
         print (first == last_day ? first : first " – " last_day) > info
         for (i=0;i<24;i++) printf "%d%s",hourly_ips[i]+0,(i<23 ? "," : "\n") > info
+        for (i=0;i<288;i++) printf "%d,%d,%d%s",bucket[i]+0,client4[i]+0,server5[i]+0,(i<287 ? ";" : "\n") > info
         print "total_requests", "总请求数", total + 0
         print "unique_ips", "独立 IP 数", unique + 0
         print "invalid_lines", "跳过的无效日志行", invalid + 0
@@ -124,7 +136,7 @@ ANALYZE_STAGE=$work awk '
         for (i = 0; i < 24; i++) print "hourly_4xx", sprintf("%02d:00", i), clients[i] + 0
         for (url in urls) print urls[url], url > urls_file
     }
-' < "$log_file" > "$work/stats"
+' > "$work/stats"
 
 {
     printf 'top_url\n'
@@ -205,10 +217,12 @@ cat "$web_dir/vendor/anime.min.js" "$web_dir/vendor/uPlot.iife.min.js" "$web_dir
 {
     printf '\nconst encodedEvents="'
     awk '/^error_5xx,/' "$work/summary.csv" | base64 -w 0
+    printf '";\nconst encodedClients="'
+    base64 -w 0 "$work/client"
     printf '";\n'
 } >> "$work/app"
 mapfile -t scope < "$work/range"
-LOGOPS_DATES=${scope[0]} LOGOPS_IPS=${scope[1]} \
+LOGOPS_BINS=${scope[2]} LOGOPS_DATES=${scope[0]} LOGOPS_IPS=${scope[1]} \
 LOGOPS_JS=$work/app LOGOPS_REPORT_CSS=$work/style LOGOPS_CREDITS=$web_dir/vendor/LICENSES.txt \
     awk -F '\t' -f "$web_dir/report.awk" "$work/summary.csv" > "$work/index.html"
 

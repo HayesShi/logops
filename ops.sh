@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-usage() { echo '用法：./ops.sh sync|backup|restore|rotate|daily|compare|--help'; }
+usage() { echo '用法：./ops.sh sync|publish|backup|restore|rotate|daily|compare|--help'; }
 case "$#:${1-}" in
     1:--help) usage; exit 0 ;;
-    1:sync|1:backup|1:restore|1:rotate|1:daily|1:compare) ;;
+    1:sync|1:publish|1:backup|1:restore|1:rotate|1:daily|1:compare) ;;
     *) usage >&2; exit 2 ;;
 esac
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
@@ -19,11 +19,10 @@ db() { docker compose exec -T db "$@"; }
 sql() { db psql -XqAt -v ON_ERROR_STOP=1 -U postgres -d "$@"; }
 
 # 将同一天的数据整批替换，COPY 失败时事务自动撤销。
-sync_report() (
-    exec 7<out
-    flock -s 7
+load_metrics() (
+    local csv=$1
     {
-        [[ -s out/summary.csv ]] || { echo '缺少 summary.csv' >&2; exit 1; }
+        [[ -s $csv ]] || { echo '缺少 summary.csv' >&2; exit 1; }
         cat <<'SQL'
 BEGIN;
 CREATE TABLE IF NOT EXISTS metrics (
@@ -34,13 +33,37 @@ CREATE TEMP TABLE incoming (LIKE metrics INCLUDING DEFAULTS) ON COMMIT DROP;
 DELETE FROM metrics WHERE day = :'report_day'::date;
 COPY incoming(metric,key,n,ip,method,url,status) FROM STDIN WITH (FORMAT csv, HEADER true);
 SQL
-        cat out/summary.csv
+        cat -- "$csv"
         cat <<'SQL'
 \.
 INSERT INTO metrics SELECT :'report_day'::date, metric, key, n, ip, method, url, status FROM incoming;
 COMMIT;
 SQL
     } | sql logops -v report_day="$today"
+)
+
+sync_report() (
+    exec 7<out
+    flock -s 7
+    load_metrics out/summary.csv
+)
+
+# 与手工分析共用目录锁，先在私有目录生成候选文件。入库失败时不替换旧报表。
+publish_report() (
+    local candidate name
+    exec 7<out
+    flock -w 60 7
+    for name in report.md summary.csv index.html; do
+        [[ ! -d out/$name ]] || { echo "out/$name 是目录" >&2; exit 1; }
+    done
+    candidate=$(mktemp -d out/.publish.XXXXXXXX)
+    trap 'rm -f -- "$candidate"/{index.html,summary.csv,report.md}; rmdir -- "$candidate"' EXIT
+    ./analyze.sh --log data/logs/access.log --top 10 --out "$candidate" >/dev/null
+    load_metrics "$candidate/summary.csv"
+    for name in report.md summary.csv index.html; do
+        mv -fT -- "$candidate/$name" "out/$name"
+    done
+    echo '统计已入库，报表已发布到 out/。'
 )
 
 fingerprint() {
@@ -118,12 +141,12 @@ compare() {
 
 case "$1" in
     sync) sync_report ;;
+    publish) publish_report ;;
     backup) backup ;;
     restore) restore ;;
     rotate) rotate ;;
     daily)
-        (umask 022; ./analyze.sh --log data/logs/access.log --top 10 --out out)
-        sync_report
+        publish_report
         rotate
         ;;
     compare) compare ;;

@@ -44,7 +44,7 @@ cd logops
 
 | 文件 | 用途 |
 | --- | --- |
-| `out/index.html` | 先看有效请求、独立 IP 和 5xx 比例。下一屏按小时、URL 和状态码展开，错误日志页可筛选全部 5xx 请求。禁用脚本时显示前 12 条 |
+| `out/index.html` | 先看有效请求、独立 IP 和 5xx 比例。可按时段、URL 和状态码展开，错误日志页支持按日期、时段和响应码筛选 4xx、5xx 请求。禁用脚本时显示前 12 条 |
 | `out/report.md` | 适合放进 Git 仓库或交验，包含完整 5xx 明细 |
 | `out/summary.csv` | 可在 Excel 中打开，包含六类指标与完整明细。筛选 `metric` 列的 `error_5xx` 可单独查看 5xx 请求 |
 
@@ -52,10 +52,22 @@ cd logops
 
 ## 项目结构
 
-- 六个 Bash 脚本负责初始化、样例日志、分析、部署、巡检与归档恢复。
+- 八个 Bash 脚本负责初始化、样例日志、分析、部署、巡检、归档恢复、自动核验和定时调度。
 - `conf/` 包含 Nginx 配置和 cron 模板。`compose.yml` 定义服务、端口和只读挂载。
 - `web/` 单独保存 HTML 渲染和样式。生成的 HTML 自带样式，断网也能打开。
 - `data/logs/` 保存输入，`out/` 保存生成结果。设计与验收过程见[设计报告](docs/设计报告.md)。
+
+## 日常核验
+
+| 命令 | 用途 |
+| --- | --- |
+| `make verify` | 在临时目录生成十万行日志，独立核验三项总数、288 个时段、压缩文件、损坏输入和空日志。无需启动容器 |
+| `make metrics` | 检查两个容器、宿主端口、四个 HTTP 地址和数据库读数，成功时打印巡检指标 |
+| `make schedules` | 按当前仓库路径预览 cron 配置，不会改写系统任务 |
+
+报表超过 26 小时未更新即告警。可在 `.env` 调整 `REPORT_MAX_AGE_HOURS`。失败返回 1，详情在 `out/alert.log`。巡检指标写到 `.logops/check.prom`，包括巡检和 HTTP 结果、报告年龄、上次巡检时间、磁盘和内存使用率。使用 Prometheus 时可配置有读取权限的 node_exporter textfile collector。项目不另开监控端口。
+
+分析器也接受 `--log access.log.gz`，按流解压。损坏的压缩输入不会替换已有文件。部署和每日任务在私有临时目录生成报告，写入 PostgreSQL 成功后依次替换 Markdown、CSV 和首页。`make report` 只重算文件，`./ops.sh publish` 同时更新当天数据库快照。
 
 ## 五项选做
 
@@ -91,19 +103,19 @@ awk '$9 ~ /^5[0-9][0-9]$/ {n++} END {print n+0}' data/logs/access.log
 
 ## 定时任务
 
-`conf/logops.crontab` 提供每天 01:00 生成报告和每五分钟巡检。将其中的 `/opt/logops` 替换为本项目的绝对路径，再把任务加入具备 Docker 权限的用户的 `crontab`。
+`conf/logops.crontab` 提供每天 01:00 生成报告和每五分钟巡检。运行 `make schedules` 预览带绝对路径的配置，部署后执行 `make schedule-install` 将两条任务加入当前用户的 crontab。重复运行不重复添加，`make schedule-remove` 仅移除与本目录模板完全一致的两条任务。请在移动目录之前移除。系统需要运行 cron，使用标准 PATH 的定时任务须能访问 Docker 与 Compose。
 
 每天执行的 `./ops.sh daily` 生成报告、入库并归档。保留今天和前六个自然日，重复执行合并前一天及今天可读取的容器日志。Docker 自身的 json-file 缓冲另按每容器 3 × 10 MB 限制。日志量大时，在轮转前已被 Docker 丢弃的内容无法补回。原始输入不参与清理。
 
 ## 看板与运维台
 
-总览按日志原始小时合并不同日期的请求，曲线标记 24 个整点分组。切换全部、5xx、4xx 后纵轴按所选序列调整。指向曲线查看时段构成，点击锁定，再点一次或按 Esc 解除。右侧占比的分母是该小时全部请求。独立 IP 按整批日志去重，小时小图则按时段去重。点击「趋势分析」可对照同轴的请求与 5xx 数量。
+概览按日志本地时刻跨日合并。柱高为请求数，蓝、黄、红分别表示其他响应、4xx 和 5xx。可切换 5 分钟、15 分钟和 1 小时。点柱子锁定，左右按钮移动一个时段，Esc 解锁。点右侧记录数查看相应时段的错误明细，可再按日期拆分。路径表的 5xx 率以该路径的请求数为分母。
 
-按 Ctrl+K 快速查找页面、路径或状态码，输入 12:00 503 直接定位时段和错误码。点击「智能助手」打开对话。输入「打开十二点的 5xx」，再输入「其中只看 503」，可在保留小时的情况下查看筛选结果。点击状态码或路径也能进入错误日志。网页使用 [Papa Parse](https://github.com/mholt/PapaParse) 解析嵌入的错误记录并生成筛选后的 CSV。HTML 现在含完整 5xx 请求明细，包括客户端 IP 与路径，使用真实数据时请限制文件分发范围。
+按 Ctrl+K 快速查找页面、路径或状态码，输入 12:00 503 直接定位时段和错误码。点击「智能助手」打开对话。输入「打开十二点的 5xx」，再输入「其中只看 503」，可在保留小时的情况下查看筛选结果。点击状态码或路径也能进入错误日志。网页使用 [Papa Parse](https://github.com/mholt/PapaParse) 解析嵌入的错误记录并生成筛选后的 CSV。HTML 含完整 4xx 和 5xx 明细，包括客户端 IP 与路径。标准 CSV 和 Markdown 保留完整 5xx 明细。对外分享统计数字时可选「仅汇总 CSV」，不含 IP、路径或逐条记录。
 
 常见问题根据当前报表在浏览器本地计算。已连接 DeepSeek 时，开放问题可由模型返回站内目标，前端只接受预设页面。助手用 [markdown-it](https://github.com/markdown-it/markdown-it) 渲染回答，禁用原始 HTML、外链和图片加载，用 [KaTeX](https://github.com/KaTeX/KaTeX) 转换公式。任务执行与页面跳转分开处理。
 
-开源资源保存在 web/vendor，生成报告时连同许可证嵌入 HTML。使用 [Anime.js 3.2.2](https://github.com/juliangarnier/anime) 处理面板过渡，[uPlot 1.6.31](https://github.com/leeoniya/uPlot) 绘制时间序列，[Lucide 0.468.0](https://github.com/lucide-icons/lucide) 提供图标。[许可文本](web/vendor/LICENSES.txt) 随源码分发。首页主图使用 Canvas，折线间采用保形插值，读数来自日志的逐小时统计。
+开源资源保存在 web/vendor，生成报告时连同许可证嵌入 HTML。使用 [Anime.js 3.2.2](https://github.com/juliangarnier/anime) 处理面板过渡，[uPlot 1.6.31](https://github.com/leeoniya/uPlot) 绘制时间序列，[Lucide 0.468.0](https://github.com/lucide-icons/lucide) 提供图标。[许可文本](web/vendor/LICENSES.txt) 随源码分发。首页 Canvas 柱图采用 AWK 统计的 288 组原始计数，较长时段由相邻组相加得到。
 
 运行随交付包单独提供的 Python 选装助手才有「运维」入口。实时负载来自 Linux 主机，主看板来自本次分析的文件。历史快照按日期归档，有几天就显示几天。操作方法见交付目录的离线运行说明。
 

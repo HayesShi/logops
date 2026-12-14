@@ -1,5 +1,16 @@
 SHELL := /bin/bash
-.PHONY: build up check report backup restore rotate compare
+.DEFAULT_GOAL := up
+.PHONY: verify metrics schedules schedule-install schedule-remove build up check report backup restore rotate compare
+verify:
+	./verify.sh
+metrics: check
+	cat .logops/check.prom
+schedules:
+	@./schedule.sh preview
+schedule-install:
+	./schedule.sh install
+schedule-remove:
+	./schedule.sh remove
 up:
 	./init.sh
 	./deploy.sh

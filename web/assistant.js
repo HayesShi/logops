@@ -149,7 +149,7 @@ const cityAt=(i,mode='r')=>'city:'+mode+i;
 const noData='这份日志没有有效请求。';
 const peakInfo=(arr,name)=>sum(arr)?name+'高峰在 **'+hourText(high(arr))+'**，共 **'+fmt(Math.max(...arr))+' 次**。':'没有'+name+'记录。';
 const codeRows=items.filter(r=>r.cells[0].textContent.startsWith('5')).map(r=>[r.cells[0].textContent,r.cells[1].textContent,rateText(number(r.cells[1]),errorCount)]);
-add('分析','lights','当前时段的请求构成',()=>{
+add('分析','lights','当前整点小时的请求构成',()=>{
   const i=target;
   return '**'+hourText(i)+' 的请求构成**\n\n'+mdTable(['响应类别','请求数','占比'],[
     ['5xx',fmt(faults[i]),rateText(faults[i],hourly[i])],['4xx',fmt(clients[i]),rateText(clients[i],hourly[i])],
@@ -171,23 +171,53 @@ add('分析','correlation','流量与错误相关吗？',()=>{
   return d?'24 个时段的请求量与 5xx 次数的皮尔逊相关系数为 **'+(dot(a,b)/d).toFixed(3)+'**。\n\n'+hourTable([hPeak,fPeak,rPeak])+'\n\n相关性不能证明因果。这里比较的是错误次数，排查时也要看每小时的错误率。':'至少一列没有变化，无法计算相关系数。';
 },['trend','heat']);
 add('分析','paths','热门路径',()=>urls.length?mdTable(['路径','请求','占比'],urls.slice(0,5).map(r=>[r.cells[0].textContent.replace(/[^\p{L}\p{N}./_-]/gu,c=>encodeURIComponent(c).replaceAll('|','%7C')),r.cells[1].textContent,r.cells[2].textContent])):'没有可展示的 URL。',['urls','csv']);
-const routeLabels={home:'流量总览',analysis:'趋势分析',errors:'错误日志',host:'系统运维',reports:'报告中心',bot:'智能助手'};
+const routeLabels={home:'概览',analysis:'趋势',errors:'错误日志',host:'运维',reports:'报告',bot:'助手'};
 const rail=el('aside','rail');
 rail.append($('.product'),dock);
 document.body.prepend(rail);
 for(const b of dock.children)b.querySelector('span').textContent=routeLabels[b.dataset.id];
 $('.heading>div').remove();
-const pageTitle=el('h1','sectionName',routeLabels.home);
+const pageTitle=el('h1','sectionName','访问日志');
 const omni=btn('搜索或提问',()=>openPanel(true),'omni','Search');omni.append(el('kbd','','Ctrl K'));
 $('.heading').prepend(pageTitle,omni);
 rail.append(el('span',local?'hostState':'offline',local?'连接中':'离线报告'));
 
-const logPage=page('errors','<section class="card big" id="records"><div class="linehead"><h2>5xx 请求 <small></small></h2><button class="saveRows">导出筛选结果</button></div><div class="logFilters"><input type="search" autocomplete="off" placeholder="搜索路径、IP 或方法" aria-label="搜索错误日志"><select aria-label="选择小时"></select><select aria-label="选择状态码"></select><button>重置</button></div><div class="eventBars" aria-label="按小时分布"></div><div class="eventScroll"><table><thead><tr><th>时间</th><th>客户端 IP</th><th>方法</th><th>路径</th><th>状态码</th></tr></thead><tbody></tbody></table></div><div class="pager"></div></section>');
+const logPage=page('errors','<section class="card big" id="records"><div class="linehead"><h2>错误请求 <small></small></h2><button class="saveRows">导出筛选结果</button></div><div class="logFilters"><input type="search" autocomplete="off" placeholder="搜索路径、IP 或方法" aria-label="搜索错误日志"><select aria-label="选择小时"></select><select aria-label="选择状态码"></select><button>重置</button></div><div class="eventBars" aria-label="按小时分布"></div><div class="eventScroll"><table><thead><tr><th>时间</th><th>客户端 IP</th><th>方法</th><th>路径</th><th>状态码</th></tr></thead><tbody></tbody></table></div><div class="pager"></div></section>');
 const [timeFilter,codeFilter]=all('.logFilters select'),searchBox=$('.logFilters input');
+const minuteFilter=el('select');minuteFilter.setAttribute('aria-label','分钟范围');
+minuteFilter.add(new Option('整小时',''));timeFilter.after(minuteFilter);minuteFilter.hidden=true;
+function selectInterval(m,size){
+  minuteFilter.length=1;minuteFilter.hidden=m===null;
+  if(m===null)return;
+  for(let j=0;j<60;j+=size)minuteFilter.add(new Option(j+'–'+(j+size-1)+' 分',j+','+size));
+  minuteFilter.value=m+','+size;
+}
+minuteFilter.onchange=()=>filterEvents();
 timeFilter.add(new Option('全部时段',''));
 hourly.forEach((v,i)=>timeFilter.add(new Option(hourText(i),String(i))));
 codeFilter.add(new Option('全部 5xx',''));
-for(const [status] of codeRows)codeFilter.add(new Option(status,status));
+codeFilter.add(new Option('全部 4xx','4xx'));
+for(const row of items){
+  const code=row.cells[0].textContent;
+  if(/^[45]/.test(code))codeFilter.add(new Option(code,code));
+}
+const dayFilter=el('select');dayFilter.setAttribute('aria-label','日志日期');
+dayFilter.add(new Option('全部日期',''));timeFilter.before(dayFilter);
+dayFilter.onchange=()=>filterEvents();
+let clientCache;
+function clientEvents(){
+  if(!clientCache){
+    const bytes=Uint8Array.from(atob(encodedClients),c=>c.charCodeAt(0));
+    clientCache=new TextDecoder().decode(bytes).split('\n').filter(Boolean).map(line=>line.split('\t'));
+  }
+  return clientCache;
+}
+document.addEventListener('DOMContentLoaded',()=>{
+  const days=new Set();
+  for(const group of [events(),clientEvents()])for(const r of group)days.add(r[0].slice(0,11));
+  for(const day of [...days].sort((a,b)=>Date.parse(a.replaceAll('/',' '))-Date.parse(b.replaceAll('/',' '))))dayFilter.add(new Option(day,day));
+  dayFilter.hidden=days.size<2;
+});
 let eventsCache,matching=[],pageNum=0;
 const pageSize=15;
 function events(){
@@ -211,7 +241,7 @@ function paintLogs(){
     body.append(tr);
   }
   if(!matching.length){
-    const td=el('td','empty','没有匹配的 5xx 请求');td.colSpan=5;
+    const td=el('td','empty','没有匹配的错误请求');td.colSpan=5;
     const row=el('tr');row.append(td);body.append(row);
   }
   const pages=Math.max(1,Math.ceil(matching.length/pageSize));
@@ -230,21 +260,25 @@ function filterEvents(){
   searchBox.title=exactUrl===null?'搜索路径、IP 或方法':'精确匹配请求路径，编辑以切换至模糊搜索';
   const query=searchBox.value.trim().toLowerCase(),h=timeFilter.value,c=codeFilter.value;
   const counts=hourly.map(()=>0);
-  matching=events().filter(row=>{
-    if(c&&row[4]!==c)return false;
+  const [minStart,minSize]=minuteFilter.value.split(',').map(Number);
+  const pool=c.startsWith('4')?clientEvents():events();
+  matching=pool.filter(row=>{
+    if(c&&c!=='4xx'&&row[4]!==c)return false;
+    if(dayFilter.value&&row[0].slice(0,11)!==dayFilter.value)return false;
     if(exactUrl!==null ? row[3]!==exactUrl : query&&!row.slice(1,4).some(v=>v.toLowerCase().includes(query)))return false;
     const when=Number(row[0].slice(12,14));counts[when]++;
-    return !h||when===+h;
+    const min=Number(row[0].slice(15,17));
+    return (!h||when===+h)&&(!minSize||(min>=minStart&&min<minStart+minSize));
   });
 
-  $('#records h2 small').textContent=fmt(matching.length)+' / '+fmt(errorCount);
+  $('#records h2 small').textContent=fmt(matching.length)+' / '+fmt(pool.length);
   $('.saveRows').disabled=!matching.length;
   $('.eventBars').hidden=!counts.some(Boolean);
   $('.pager').hidden=!matching.length;
   const max=Math.max(...counts,1);
   $('.eventBars').replaceChildren(...counts.map((n,i)=>{
     const label=hourText(i)+' · '+fmt(n)+' 次';
-    const b=btn('',()=>{timeFilter.value=h===String(i)?'':String(i);filterEvents()});
+    const b=btn('',()=>{selectInterval(null);timeFilter.value=h===String(i)?'':String(i);filterEvents()});
     b.title=label;b.setAttribute('aria-label',label);b.setAttribute('aria-pressed',String(h===String(i)));
     const bar=el('i');bar.style.height=(n/max*76)+'px';
     b.append(bar,el('span','',i%3===0?hourText(i).slice(0,2):' '));
@@ -253,30 +287,35 @@ function filterEvents(){
   paintLogs();
 }
 function setFilters(h='',code='',text=''){
-  exactUrl=null;searchBox.value=text;timeFilter.value=h;codeFilter.value=code;filterEvents();
+  selectInterval(null);dayFilter.value='';exactUrl=null;searchBox.value=text;
+  if(/^[45]\d{2}$/.test(code)&&![...codeFilter.options].some(o=>o.value===code))codeFilter.add(new Option(code,code));
+  timeFilter.value=h;codeFilter.value=code;filterEvents();
 }
 function syncPage(name){
-  pageTitle.textContent=routeLabels[name];
-  if(name==='errors'&&!eventsCache)filterEvents();
+  pageTitle.textContent=({home:'访问日志',analysis:'趋势分析',errors:'错误日志',host:'系统运维',reports:'报告中心'})[name];
+  if(name==='errors'&&!$('#records tbody').childElementCount)filterEvents();
 }
 searchBox.oninput=()=>{exactUrl=null;filterEvents()};
-timeFilter.onchange=codeFilter.onchange=filterEvents;
+timeFilter.onchange=()=>{selectInterval(null);filterEvents()};codeFilter.onchange=filterEvents;
 $('.logFilters button').onclick=()=>setFilters();
 $('.saveRows').onclick=()=>{
   const csv=Papa.unparse({fields:['time','ip','method','url','status'],data:matching},{escapeFormulae:true});
   const href=URL.createObjectURL(new Blob(['\uFEFF',csv],{type:'text/csv;charset=utf-8'}));
-  const a=el('a');a.download='logops-5xx.csv';a.href=href;a.click();setTimeout(()=>URL.revokeObjectURL(href),5000);
+  const a=el('a');a.download=codeFilter.value.startsWith('4')?'logops-4xx.csv':'logops-5xx.csv';a.href=href;a.click();setTimeout(()=>URL.revokeObjectURL(href),5000);
 };
 const oldErrors=$('.errors');
 views.home.splice(views.home.indexOf(oldErrors),1);oldErrors.remove();
-const drill=btn('查看 '+hourText(target)+' 的 5xx ↗',()=>jump(series===clients?'status':'errors:'+target,true),'hourDrill');
-legend.append(drill);
+const drill=btn('',()=>{
+  jump('errors:'+target+(series===clients?':4xx':''),false);
+  if(minute!==null){selectInterval(minute,granularity);filterEvents()}
+},'hourDrill');
+legend.append(drill);selectHour(target,minute);
 function drillRow(row,fn){
-  row.tabIndex=0;row.classList.add('clickRow');row.title='筛选相关 5xx 日志';
+  row.tabIndex=0;row.classList.add('clickRow');row.title='筛选相关错误日志';
   row.onclick=fn;row.addEventListener('keydown',e=>{if(e.key==='Enter')fn()});
 }
 for(const r of urls)drillRow(r,()=>exactPath(r.cells[0].textContent));
-for(const r of items)if(/^5/.test(r.cells[0].textContent))drillRow(r,()=>jump('errors::'+r.cells[0].textContent,false));
+for(const r of items)if(/^[45]/.test(r.cells[0].textContent))drillRow(r,()=>jump('errors::'+r.cells[0].textContent,false));
 const more=btn('全部 5xx ↗',()=>jump('errors',false),'seeAll');
 $('#status-title').parentElement.append(more);
 const grouping=el('div','routeTabs');
@@ -340,7 +379,7 @@ function analyzeQuery(q){
   const h=m?Number(m[1])+(/下午|晚上/.test(text)&&+m[1]<12?12:0):contextual?(previousHour??target):peakQuery?high(/错误率|失败率/.test(q)?pctByHour:client?clients:err?faults:hourly):null;
   if(h!==null && h>23)return {answer:'小时应在 0 到 23 之间。',links:[]};
   const path=q.match(/\/[\w.%~?&=+\/-]+/)?.[0]||q.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/)?.[0]||'';
-  const logs='errors:'+(h??'')+':'+(code.startsWith('5')?code:'')+':'+path;
+  const logs='errors:'+(h??'')+':'+(code||(client?'4xx':''))+':'+path;
   let route='';
   if(/数据库|postgres|db\b/.test(text))route='db';
   else if(/nginx|web *服务|web *状态|网页状态/.test(text))route='web';
@@ -355,13 +394,13 @@ function analyzeQuery(q){
   else if(/下载|导出|报表文件/.test(text))route='export';
   else if(/热力|错误率|失败率/.test(text))route=h===null?'heat':'heat:'+h;
   else if(/相关性|对比|趋势|曲线/.test(text))route='trend';
-  else if((path||code.startsWith('5')||/错误日志|异常日志|明细|记录|筛选/.test(text))&&!client)route=logs;
+  else if(path||code||/错误日志|异常日志|明细|记录|筛选/.test(text))route=logs;
   else if(/状态码|响应码/.test(text)||code.startsWith('4'))route='status';
   else if(/热门|路径|url|页面排行/.test(text))route='urls';
   else if(h!==null||err||client||/楼|流量|城市|访问量/.test(text))route=cityAt(h??high(client?clients:err?faults:hourly),client?'c':err?'e':'r');
   else if(/总览|概览|首页|独立 *ip/.test(text))route='home';
   else if(/备份|恢复|重启|轮转|归档|巡检|部署/.test(text))route='tasks';
-  const links=[route,...(h==null||client?[]:[cityAt(h,'e'),logs])].filter(Boolean);
+  const links=[route,...(h==null?[]:[cityAt(h,client?'c':'e'),logs])].filter(Boolean);
   if(h!==null)previousHour=h;
   return {route,h,links:[...new Set(links)],client,err,code};
 }
@@ -383,8 +422,8 @@ async function localReply(info){
     return mdTable(['资源','使用率'],signals.map((k,i)=>[['CPU','内存','磁盘'][i],s[k]==null?'采样中':s[k]+'%']))+'\n\nWeb · '+s.services.web+'　PostgreSQL · '+s.services.db;
   }
   if(name==='archive')return $('#archive').hidden?'还没有可用的历史快照。':'已定位到按日期归档的访问统计。';
-  if(name==='errors')return '匹配 **'+fmt(matching.length)+'** 条 5xx 记录。'+(h!==null?'\n\n'+hourTable([h]):'');
-  if(h!==null)return hourTable([h])+(client?'\n\n4xx 请求按小时汇总，报告只保留了 5xx 的逐条明细。':'');
+  if(name==='errors')return '匹配 **'+fmt(matching.length)+'** 条 '+(client?'4xx':'5xx')+' 记录。'+(h!==null?'\n\n'+hourTable([h]):'');
+  if(h!==null)return hourTable([h]);
   if(name==='status'&&info.code){
     const row=items.find(r=>r.cells[0].textContent===info.code);
     return 'HTTP '+info.code+' 共 **'+(row?row.cells[1].textContent:'0')+'** 次。';
