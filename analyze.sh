@@ -48,7 +48,7 @@ done
 
 work=$(mktemp -d -- "$output/.analyze.XXXXXXXX")
 cleanup() {
-    rm -f -- "$work/app" "$work/style" "$work/stats" "$work/urls" "$work/top" "$work/errors" "$work/report.md" "$work/summary.csv" "$work/index.html"
+    rm -f -- "$work/range" "$work/app" "$work/style" "$work/stats" "$work/urls" "$work/top" "$work/errors" "$work/report.md" "$work/summary.csv" "$work/index.html"
     rmdir -- "$work"
 }
 trap cleanup EXIT
@@ -87,6 +87,13 @@ ANALYZE_STAGE=$work awk '
         codes[status]++
         h = substr(stamp, 14, 2) + 0
         hours[h]++
+        if (!seen[h,ip]++) hourly_ips[h]++
+        m = index("JanFebMarAprMayJunJulAugSepOctNovDec",substr(stamp,5,3))
+        if (m && (m-1)%3 == 0) {
+            day = sprintf("%s.%02d.%s",substr(stamp,9,4),(m+2)/3,substr(stamp,2,2))
+            if (first == "" || day < first) first = day
+            if (last_day == "" || day > last_day) last_day = day
+        }
         if (status ~ /^4/) clients[h]++
         method = url = "-"
         if (split(quoted[2], request, /[[:space:]]+/) >= 2 && request[1] != "" && request[2] != "") {
@@ -100,6 +107,9 @@ ANALYZE_STAGE=$work awk '
         }
     }
     END {
+        info = ENVIRON["ANALYZE_STAGE"] "/range"
+        print (first == last_day ? first : first " – " last_day) > info
+        for (i=0;i<24;i++) printf "%d%s",hourly_ips[i]+0,(i<23 ? "," : "\n") > info
         print "total_requests", "总请求数", total + 0
         print "unique_ips", "独立 IP 数", unique + 0
         print "invalid_lines", "跳过的无效日志行", invalid + 0
@@ -178,7 +188,7 @@ cat -- "$work/stats" "$work/top" "$work/errors" | ANALYZE_STAGE=$work awk -F '\t
 ' > "$work/report.md"
 
 web_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/web" && pwd)"
-cat "$web_dir/vendor/uPlot.min.css" "$web_dir/report.css" "$web_dir/studio.css" "$web_dir/assistant.css" "$web_dir/reports.css" > "$work/style"
+cat "$web_dir/vendor/uPlot.min.css" "$web_dir/report.css" "$web_dir/studio.css" "$web_dir/assistant.css" "$web_dir/reports.css" "$web_dir/console.css" > "$work/style"
 cat "$web_dir/vendor/anime.min.js" "$web_dir/vendor/uPlot.iife.min.js" "$web_dir/vendor/icons.js" \
     "$web_dir/vendor/papaparse.min.js" "$web_dir/vendor/markdown-it.min.js" "$web_dir/vendor/katex.min.js" \
     "$web_dir/report.js" "$web_dir/studio.js" "$web_dir/assistant.js" > "$work/app"
@@ -189,7 +199,7 @@ cat "$web_dir/vendor/anime.min.js" "$web_dir/vendor/uPlot.iife.min.js" "$web_dir
     printf 'const paperStyle=String.raw`'
     cat "$web_dir/paper.css"
     printf '`;\n'
-    cat "$web_dir/reports.js"
+    cat "$web_dir/reports.js" "$web_dir/console.js"
 } >> "$work/app"
 # 仅嵌入错误明细。Base64 防止日志中的标签或引号成为可执行 HTML。
 {
@@ -197,6 +207,8 @@ cat "$web_dir/vendor/anime.min.js" "$web_dir/vendor/uPlot.iife.min.js" "$web_dir
     awk '/^error_5xx,/' "$work/summary.csv" | base64 -w 0
     printf '";\n'
 } >> "$work/app"
+mapfile -t scope < "$work/range"
+LOGOPS_DATES=${scope[0]} LOGOPS_IPS=${scope[1]} \
 LOGOPS_JS=$work/app LOGOPS_REPORT_CSS=$work/style LOGOPS_CREDITS=$web_dir/vendor/LICENSES.txt \
     awk -F '\t' -f "$web_dir/report.awk" "$work/summary.csv" > "$work/index.html"
 

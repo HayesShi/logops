@@ -7,222 +7,161 @@ const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const hourly = all('.hour-details tbody tr').map(r => number(r.cells[1]));
 const faults=hoursByError();
 function hoursByError(){return all('.hour').map(b=>Number(b.dataset.errors))}
-let levels=reduce?hourly.slice():hourly.map(()=>0),series=hourly,peak=Math.max(...series);
-const hours = all('.hour');
-const clients=hours.map(b=>Number(b.dataset.client));
-const chart = $('.chart');
-const legend=document.createElement('div');
-legend.className='windowKey';
-legend.innerHTML='<span>其他 <b></b></span><span>4xx <b></b></span><span>5xx <b></b></span>';
-chart.after(legend);
-function windowStats(i){
-  const n=hourly[i],counts=[n-faults[i]-clients[i],clients[i],faults[i]];
-  legend.querySelectorAll('b').forEach((node,k)=>{
-    node.textContent=fmt(counts[k])+(n?' · '+(100*counts[k]/n).toFixed(1)+'%':'');
-    node.parentElement.hidden=series!==hourly && (series===faults?k!==2:k!==1);
-  });
-}
-
-const canvas = document.createElement('canvas');
+let series=hourly,peak=Math.max(...series),target=series.indexOf(peak);
+const hours=all('.hour'),clients=hours.map(b=>Number(b.dataset.client));
+const chart=$('.chart'),canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
+const legend=document.createElement('aside'),plotArea=document.createElement('div');
+const trend=$('.trend'),topLine=trend.querySelector('.card-head');
+const selectedTime=topLine.querySelector('output');
+const labels=hours.map(b=>b.getAttribute('aria-label'));
+const hh=i=>String(i).padStart(2,'0')+':00';
+const scaleColor=()=>series===hourly?'#53e6d0':series===faults?'#ff907e':'#f7c66c';
+plotArea.className='plotArea';
+chart.before(plotArea);plotArea.append(topLine,chart);
+chart.classList.add('drawn');
 canvas.setAttribute('aria-hidden','true');
 chart.prepend(canvas);
-chart.classList.add('drawn');
-const ctx = canvas.getContext('2d');
-let W,H,ratio,base,step,span;
+legend.className='windowKey';
+legend.innerHTML='<div class="timeNav"><button aria-label="上一小时">‹</button><button aria-label="下一小时">›</button></div>'+
+  '<div class="slice"><strong></strong><span>次请求</span></div><div class="distribution"></div><div class="parts"></div>';
+legend.querySelector('.timeNav').prepend(selectedTime);
+plotArea.after(legend);
+const marks=['其他响应','4xx','5xx'].map((text,j)=>{
+  const item=document.createElement('div'),bar=document.createElement('i');
+  item.innerHTML='<span>'+text+'</span><b></b><small></small>';
+  legend.querySelector('.distribution').append(bar);
+  legend.querySelector('.parts').append(item);
+  return {item,bar};
+});
+const totalForSlice=$('.slice strong');
+function windowStats(i){
+  selectedTime.textContent=hh(i)+' – '+hh(i+1);
+  totalForSlice.textContent=fmt(hourly[i]);
+  const counts=[hourly[i]-clients[i]-faults[i],clients[i],faults[i]];
+  marks.forEach(({item,bar},j)=>{
+    const pct=hourly[i]?counts[j]*100/hourly[i]:0;
+    bar.style.width=pct+'%';
+    item.querySelector('b').textContent=fmt(counts[j]);
+    item.querySelector('small').textContent=hourly[i]?pct.toFixed(2)+'%':'—';
+  });
+}
 const pos=i=>(i+.5)*step;
-function yAt(index) {
-  const i = Math.max(0,Math.min(23,index));
-  const j = Math.floor(i), t = i-j, f = t*t*(3-2*t);
-  return base - span * (levels[j]*(1-f) + levels[Math.min(23,j+1)]*f) / (peak || 1);
+let W=0,H=0,step=0,widthScale=1,frameId=0;
+const pad=()=>W<500?33:48;
+function resize(){
+  W=chart.clientWidth; H=chart.clientHeight;if(!W||!H)return;
+  widthScale=Math.min(2,window.devicePixelRatio||1);
+  canvas.width=Math.round(W*widthScale);canvas.height=Math.round(H*widthScale);
+  ctx.setTransform(widthScale,0,0,widthScale,0,0);
+  step=(W-pad()-10)/24;
+  chart.style.paddingInline=pad()+'px 10px';
+  refresh();
 }
-function resize() {
-  W=chart.clientWidth; H=chart.clientHeight;
-  ratio=Math.min(2,devicePixelRatio);
-  canvas.width=W*ratio; canvas.height=H*ratio;
-  step=W/24; base=H-26; span=base-(W<600?68:92);
-  ctx.setTransform(ratio,0,0,ratio,0,0);
+function refresh(){
+  if(!frameId)frameId=requestAnimationFrame(()=>{frameId=0;drawTrace()});
 }
-new ResizeObserver(resize).observe(chart);
-resize();
-let target=hourly.indexOf(peak), x=reduce?target:0,  last=performance.now();
-let paused=reduce;
-const labels=hours.map(b=>b.getAttribute('aria-label'));
+// Piecewise Hermite interpolation with slope limiting keeps each segment within its observations.
+function smoothTrace(points){
+  const p=new Path2D(),diff=points.slice(1).map((n,i)=>n-points[i]);
+  const slopes=points.map((n,i)=>{
+    if(i===0)return diff[0];if(i===23)return diff[22];
+    const a=diff[i-1],b=diff[i];
+    return a*b>0?2*a*b/(a+b):0;
+  });
+  p.moveTo(pos(0),points[0]);
+  for(let i=1;i<24;i++)p.bezierCurveTo(pos(i-1)+step/3,points[i-1]+slopes[i-1]/3,pos(i)-step/3,points[i]-slopes[i]/3,pos(i),points[i]);
+  return p;
+}
+function drawTrace(){
+  if(!W||!H)return;
+  const floor=H-29,top=34,range=floor-top;
+  const unit=10**Math.floor(Math.log10(Math.max(1,peak/4)));
+  const tick=Math.ceil(Math.max(1,peak/4)/unit)*unit;
+  const ceiling=tick*4,ink=scaleColor();
+  const ys=series.map(n=>floor-n*range/ceiling);
+  const x=pos(target),y=ys[target],end=step*24;
+  ctx.clearRect(0,0,W,H);ctx.save();ctx.translate(pad(),0);
+  const line=(a,b,c,d,color,w=1)=>{
+    ctx.beginPath();ctx.moveTo(a,b);ctx.lineTo(c,d);ctx.strokeStyle=color;ctx.lineWidth=w;ctx.stroke();
+  };
+  const circle=(u,v,r,c)=>{
+    ctx.beginPath();ctx.arc(u,v,r,0,2*Math.PI);ctx.fillStyle=c;ctx.fill();
+  };
+  ctx.font='12px Consolas,monospace';ctx.textAlign='right';
+  for(let i=0;i<=4;i++){
+    const v=Math.round(floor-i*range/4)+.5,n=tick*i;
+    ctx.fillStyle='#9aadb2';ctx.fillText(n>=1000&&n%100===0?n/1000+'k':fmt(n),-10,v+4);
+    ctx.setLineDash(i?[3,4]:[]);line(0,v,end,v,'#ffffff26');
+  }
+  ctx.setLineDash([]);
+  for(let i=0;i<24;i+=3)line(pos(i),top,pos(i),floor,'#ffffff0d');
+  const path=smoothTrace(ys),fill=new Path2D(path);
+  fill.lineTo(pos(23),floor);fill.lineTo(pos(0),floor);fill.closePath();
+  const gradient=ctx.createLinearGradient(0,top,0,floor);
+  gradient.addColorStop(0,ink+'53');gradient.addColorStop(.64,ink+'1d');gradient.addColorStop(1,ink+'03');
+  ctx.fillStyle=gradient;ctx.fill(fill);
+  // Tonal contour lines share the exact profile, without creating a second data series.
+  ctx.save();ctx.clip(fill);
+  for(let i=1;i<=30;i++){
+    const t=i/31;
+    ctx.setTransform(widthScale,0,0,widthScale*(1-t),pad()*widthScale,floor*t*widthScale);
+    ctx.lineWidth=.85;ctx.strokeStyle=ink+(Math.round(71*(1-t)+6)).toString(16).padStart(2,'0');ctx.stroke(path);
+  }
+  ctx.restore();
+  ctx.save();ctx.shadowColor=ink+'77';ctx.shadowBlur=11;ctx.strokeStyle=ink;ctx.lineWidth=2.3;ctx.stroke(path);ctx.restore();
+  const glow=ctx.createLinearGradient(0,y,0,floor+1);
+  glow.addColorStop(0,ink+'44');glow.addColorStop(1,ink+'00');
+  ctx.fillStyle=glow;ctx.fillRect(x-step/2,y,step,floor-y);
+  ctx.setLineDash([3,4]);line(x,y,x,floor,ink+'b0');ctx.setLineDash([]);
+  circle(x,y,11,ink+'30');circle(x,y,5.5,ink);circle(x,y,3,'#102426');
+  const value=(locked?'• ':'')+fmt(series[target]);
+  ctx.font='600 12px Consolas,monospace';ctx.textAlign='center';
+  const tw=ctx.measureText(value).width+19;
+  const left=Math.max(0,Math.min(end-tw,x-tw/2)),cy=Math.max(0,y-34);
+  ctx.fillStyle=ink;ctx.beginPath();ctx.roundRect(left,cy,tw,23,5);ctx.fill();
+  ctx.fillStyle='#102224';ctx.fillText(value,left+tw/2,cy+16);
+  ctx.restore();
+}
+let locked=false;
+function hold(value){
+  locked=value;
+  chart.classList.toggle('locked',value);
+  chart.title=value?'点击取消锁定，或按 Esc':'点击锁定时段';
+  selectedTime.title=value?'已锁定':'';
+}
+hold(false);
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&locked)hold(false)});
+function selectHour(i){
+  target=i;windowStats(i);
+  const drill=$('.hourDrill');if(drill)drill.textContent=series===clients?'查看状态码分布 ↗':'查看 '+hh(i)+' 的 5xx ↗';
+  hours.forEach((b,j)=>b.setAttribute('aria-pressed',String(j===i)));
+  refresh();
+}
+all('.timeNav button').forEach((b,i)=>b.onclick=()=>selectHour((target+(i?1:23))%24));
 all('.switch button').forEach((b,i)=>b.onclick=()=>{
-  const prev=peak||1;series=[hourly,faults,clients][i];peak=Math.max(...series);levels=levels.map(v=>v*(peak||1)/prev);
-  const sum=series.reduce((a,v)=>a+v,0);
+  hold(false);
+  series=[hourly,faults,clients][i];peak=Math.max(...series);
+  trend.style.setProperty('--trace',scaleColor());
   all('.switch button').forEach(el=>el.setAttribute('aria-pressed',String(el===b)));
-  hours.forEach((el,k)=>el.setAttribute('aria-label',i?labels[k].slice(0,5)+' · '+fmt(series[k])+' 次 · '+(sum?series[k]*100/sum:0).toFixed(2)+'%':labels[k]));
+  hours.forEach((el,k)=>el.setAttribute('aria-label',i?hh(k)+' · '+b.textContent+' · '+fmt(series[k])+' 次':labels[k]));
   selectHour(series.indexOf(peak));
 });
-function selectHour(i){
-  target=i;
-  windowStats(i);
-  const drill=$('.hourDrill');if(drill)drill.textContent=series===clients?'状态码分布 ↗':'查看 '+String(i).padStart(2,'0')+':00 的 5xx ↗';
-  hours.forEach((b,j)=>b.setAttribute('aria-pressed',String(j===i)));
-  $('.trend output').textContent=hours[i].getAttribute('aria-label');
-}
-windowStats(target);
 hours.forEach((b,i)=>{
-  b.onclick=b.onfocus=()=>selectHour(i);
+  b.onfocus=()=>selectHour(i);
+  b.onpointerdown=()=>{b.wasLocked=locked&&i===target};
+  b.onclick=e=>{hold(e.detail?!b.wasLocked:!locked);selectHour(i)};
+  b.onpointerenter=e=>{if(!locked&&e.pointerType==='mouse')selectHour(i)};
   b.onkeydown=e=>{
     if(['ArrowLeft','ArrowRight'].includes(e.key)){
-      e.preventDefault();
-      hours[(i+(e.key==='ArrowLeft'?23:1))%24].focus();
+      e.preventDefault();hours[(i+(e.key==='ArrowLeft'?23:1))%24].focus();
     }
   };
 });
-chart.onpointermove=e=>{
-  if(e.pointerType==='touch') return;
-  const pointer=(e.clientX-chart.getBoundingClientRect().left)/step-.5;
-  if(Math.hypot(e.clientX-chart.getBoundingClientRect().left-botX,e.clientY-chart.getBoundingClientRect().top-botY)>30) selectHour(Math.max(0,Math.min(23,Math.round(pointer))));
-};
+new ResizeObserver(resize).observe(chart);
+resize();selectHour(target);
 
-const toggle=document.createElement('button');
-toggle.className='pause';
-function motion(){
-  toggle.textContent=paused?'▶':'Ⅱ';
-  toggle.title=paused?'播放动画':'暂停动画';
-  toggle.setAttribute('aria-label',toggle.title);
-}
-toggle.onclick=()=>{paused=!paused;motion()};
-motion();
-$('.trend .card-head').append(toggle);
-const tau=2*Math.PI;
-function dot(a,b,r,color) {
-  ctx.beginPath();ctx.arc(a,b,r,0,tau);ctx.fillStyle=color;ctx.fill();
-}
-function line(a,b,c,d,color,width=1){
-  ctx.beginPath();ctx.moveTo(a,b);ctx.lineTo(c,d);ctx.strokeStyle=color;
-  ctx.lineWidth=width;ctx.stroke();
-}
-// Split whole windows by cumulative counts. A small tower cannot show fractional windows.
-function windowMix(i,slots){
-  if(series===faults)return [slots,0,0];
-  if(series===clients)return [0,slots,0];
-  const n=hourly[i]||1;
-  const red=Math.round(slots*faults[i]/n);
-  const warm=Math.round(slots*(faults[i]+clients[i])/n);
-  return [red,warm-red,slots-warm];
-}
-function skyline(t){
-  // 远景与数据楼群分层，数据楼的屋顶严格对应小时数值。
-  const bg=ctx.createLinearGradient(0,0,0,base);
-  bg.addColorStop(0,'#101934');bg.addColorStop(.58,'#34365b');bg.addColorStop(1,'#9f5e69');
-  ctx.fillStyle=bg;ctx.fillRect(0,0,W,base);
-  const moonX=W*.82;
-  const moon=ctx.createRadialGradient(moonX,40,10,moonX,40,75);
-  moon.addColorStop(0,'#ffdeac44');moon.addColorStop(1,'#ffcc9900');
-  dot(moonX,40,75,moon);dot(moonX,40,14,'#ffdfb1');
-  for(let i=0;i<125;i++){
-    const a=((Math.abs(Math.sin(i*43.1))*20071+t*(i%4+1)*.5)%W), b=Math.abs(Math.sin(i*66.385))*base;
-    ctx.globalAlpha=.5+.33*Math.sin(i*1.23+t);
-    dot(a,b,i%7===0?1.2:.7,'#fff3e4');
-  }
-  ctx.globalAlpha=1;
-  const flight=(t%8)/1.8;
-  if(flight<1){
-    const xx=W*(.83-flight*.54),yy=12+flight*68;
-    const tail=ctx.createLinearGradient(xx,yy,xx+85,yy-20);
-    tail.addColorStop(0,'#ccfaff');tail.addColorStop(1,'#9edaff00');
-    line(xx,yy,xx+85,yy-20,tail,1.5);dot(xx,yy,1.9,'#fff');
-  }
-  for(let j=0;j<2;j++){
-    ctx.fillStyle=j?'#292642':'#48405e';
-    for(let i=0;i<W/18;i++){
-      const h=11+(Math.sin(i*71.93+j*20)+1)*(j?.075:.145)*base;
-      ctx.fillRect(i*18,base-h,17,h);
-      if(i%4===0)ctx.fillRect(i*18+9,base-h-11,1,12);
-    }
-  }
-  for(let i=0;i<24;i++){
-    const a=pos(i),b=yAt(i),w=step*.865,left=a-w/2,h=base-b;
-    const on=i===target;
-    const tone=series===faults?'#ff606c':series===clients?'#ffd14c':'#8ad7ff';
-    ctx.fillStyle=on?'#34445e':'#172640';ctx.fillRect(left,b,w,h);
-    ctx.fillStyle=on?'#223351':'#10192e';ctx.fillRect(left+w*.74,b,w*.26,h);
-    const cols=Math.max(1,Math.floor(w*.72/5.6));
-    const floors=Math.max(0,Math.floor(h/6.5));
-    const [red,yellow]=windowMix(i,floors*cols);
-    for(let row=0;row<floors;row++){
-      for(let col=0;col<cols;col++){
-        const k=row*cols+col;
-        ctx.fillStyle=k<red?'#ff5966':k<red+yellow?'#ffcf48':'#7bcfff';
-        ctx.globalAlpha=on?1:.87+.11*Math.sin(t*1.1+col+row);
-        ctx.fillRect(left+1.5+col*w*.7/cols,b+2.5+row*6.5,Math.max(1,w*.7/cols-1.9),3.5);
-      }
-      ctx.globalAlpha=1;
-      if(w>18)line(left+w*.79,b+4+row*6.5,left+w*.92,b+4+row*6.5,'#566484',1.6);
-    }
-    ctx.shadowColor=on?'#fdf2bc':tone;ctx.shadowBlur=on?14:4;
-    line(left,b,left+w,b,on?'#fff9d2':tone,2);ctx.shadowBlur=0;
-  }
-  line(0,base,W,base,'#ffa469',1);
-  for(let n=0;n<11;n++){
-    const u=(t*42+n*129.48)%W;
-    const a=n%2?u:W-u;
-    line(a,base+3,a+5,base+3,n%2?'#90ebff':'#ff9174',1.5);
-  }
-}
-let botX=0,botY=0;
-function courier(t){
-  const small=W<540, scale=small?.68:1;
-  const a=pos(x),roof=yAt(x),center=Math.max(38*scale,Math.min(W-38*scale,a));
-  const b=roof-47*scale+Math.sin(t*3)*3;
-  botX=center;botY=b;
-  const beam=ctx.createLinearGradient(0,b,0,roof);
-  beam.addColorStop(0,'#ffdd8880');beam.addColorStop(1,'#ffdd8814');
-  ctx.fillStyle=beam;ctx.beginPath();ctx.moveTo(center,b);ctx.lineTo(a-step*.42,roof);ctx.lineTo(a+step*.42,roof);ctx.fill();
-  ctx.save();ctx.translate(center,b);ctx.scale(scale,scale);ctx.rotate(Math.tanh(target-x)*.21);
-  const light=ctx.createRadialGradient(0,0,4,0,0,41);
-  light.addColorStop(0,'#63eaff99');light.addColorStop(1,'#63eaff00');dot(0,0,41,light);
-  function rect(left,top,w,h,r,c){
-    ctx.fillStyle=c;ctx.beginPath();ctx.roundRect(left,top,w,h,r);ctx.fill();
-  }
-  ctx.lineCap='round';
-  line(0,-11,3,-23,'#d7efff',2);dot(3,-24,3.3,'#ff9856');
-  for(const side of [-1,1]){
-    const dx=side*24,dy=Math.sin(t*5+side)*1.3;
-    line(side*13,2,dx,dy,'#879ec4',4);
-    rect(dx-5,dy-7,10,16,5,'#ff8442');
-    rect(dx-2,dy+9,4,4+Math.abs(Math.sin(t*10))*6,2,'#83ebff');
-  }
-  rect(-12,7,24,13,6,'#ccd9e9');rect(-6,13,12,3,1.5,'#f4682d');
-  const body=ctx.createLinearGradient(0,-17,0,15);
-  body.addColorStop(0,'#fffdf4');body.addColorStop(1,'#9eb2d3');
-  rect(-20,-17,40,30,13,body);rect(-16,-12,32,21,10,'#0b192c');
-  const gaze=Math.tanh(target-x)*3,blink=(t%4.7>4.54?1:8);
-  for(const side of [-1,1]) rect(side*6-2+gaze,-2-blink/2,4.5,blink,2,'#70f4ff');
-  ctx.restore();
-  const txt=fmt(series[target]),side=center>W*.68?-1:1;
-  ctx.font='bold 13px monospace';
-  const wide=ctx.measureText(txt).width+16;
-  const left=Math.max(0,Math.min(W-wide,center+side*35*scale-(side<0?wide:0)));
-  ctx.fillStyle='#ffe1b3';ctx.beginPath();ctx.roundRect(left,b-13,wide,23,7);ctx.fill();
-  ctx.fillStyle='#362819';ctx.fillText(txt,left+8,b+3);
-}
-chart.addEventListener('click',e=>{
-  const box=chart.getBoundingClientRect();
-  if(Math.hypot(e.clientX-box.left-botX,e.clientY-box.top-botY)<30) document.querySelector('.orb')?.click();
-},true);
-function frame(now) {
-  if(chart.hidden || !chart.clientWidth){if(!paused)requestAnimationFrame(frame);return}
-  const dt=Math.min(.05,(now-last)/1000);last=now;
-  const t=paused?1:now/1000;
-  const diff=target-x;
-  const inc=paused?diff:Math.sign(diff)*Math.min(Math.abs(diff),dt*13,Math.abs(diff)*dt*8);
-  x+=inc;
-  ctx.clearRect(0,0,W,H);
-  levels=levels.map((v,i)=>paused?series[i]:v+(series[i]-v)*Math.min(1,dt*7));
-  skyline(t);courier(t);
-  if(!paused) requestAnimationFrame(frame);
-}
-function refresh(){if(paused){frame(performance.now())}}
-toggle.addEventListener('click',()=>requestAnimationFrame(frame));
-new MutationObserver(refresh).observe($('.trend output'),{childList:true});
-new ResizeObserver(refresh).observe(chart);
-requestAnimationFrame(frame);
 // 状态码圆环和路径排行使用实际请求数，明细表始终保留。
-const colors=['#358074','#7bb9a7','#f5b45e','#ed7549','#bf493e','#78384a'];
+const colors=['#df6655','#ab473e','#f29a87','#923b3c'];
 const codesTable=$('#status-title').closest('section'), pathsTable=$('#url-title').closest('section');
 const rowsOf=card=>[...card.querySelectorAll('tbody tr')].filter(r=>r.cells.length===3);
 const items=rowsOf(codesTable), urls=rowsOf(pathsTable);
@@ -237,7 +176,8 @@ if(items.length){
   let start=0;
   const arcs=items.map((r,i)=>{
     const qty=number(r.cells[1]),end=start+360*qty/total;
-    const color=colors[i%colors.length];
+    const family=r.cells[0].textContent[0];
+    const color=({'1':'#96b8cd','2':'#179a87','3':'#7795a4','4':'#e6a541'})[family]||colors[i%colors.length];
     r.style.setProperty('--c',color);
     const arc=color+' '+start+'deg '+end+'deg';
     start=end;
@@ -249,7 +189,7 @@ if(items.length){
     text.textContent=row?row.cells[2].textContent:fmt(total);
     label.textContent=row?'HTTP '+row.cells[0].textContent:'请求总数';
     ring.append(text,label);
-    ring.style.background='conic-gradient('+arcs.map((s,i)=>row&&items[i]!==row?s.replace(/^#[a-f0-9]+/,'#ede9e1'):s).join(',')+')';
+    ring.style.background='conic-gradient('+arcs.map((s,i)=>row&&items[i]!==row?s.replace(/^#[a-f0-9]+/,'#e6eeec'):s).join(',')+')';
   }
   focus(null);
   for(const r of items){
@@ -261,15 +201,6 @@ if(urls.length) for(const r of urls){
   const meter=document.createElement('i');
   meter.style.width=100*number(r.cells[1])/number(urls[0].cells[1])+'%';
   r.cells[0].append(meter);
-}
-if(!reduce) for(const stat of all('.metric strong')){
-  const v=number(stat),start=performance.now();
-  function count(now){
-    const f=Math.min(1,Math.max(0,(now-start)/850));
-    stat.textContent=fmt(Math.round(v*(1-(1-f)**3)));
-    if(f<1) requestAnimationFrame(count);
-  }
-  requestAnimationFrame(count);
 }
 const filter = document.querySelector('.errors h2');
 const rows = [...document.querySelectorAll('.errors tbody tr')];
@@ -289,7 +220,7 @@ if (codes.length > 1) {
 // 静态版只操作页面。只有从本机助手启动的页面才有任务通道。
 const panel=document.createElement('aside');
 panel.className='helper';
-panel.innerHTML='<button class="orb" aria-label="打开巡检助手" aria-expanded="false"><i></i></button><div class="dialog" role="dialog" aria-label="巡检助手" hidden><div class="head"><b>巡检助手</b><small></small><button aria-label="关闭">×</button></div><div class="messages" role="log"></div><div class="tips"></div><form class="prompt"><input maxlength="360" aria-label="输入问题" placeholder="想查什么？" autocomplete="off"><button aria-label="发送">↑</button></form></div>';
+panel.innerHTML='<button class="orb" aria-label="打开日志助手" aria-expanded="false"><i></i></button><div class="dialog" role="dialog" aria-label="日志助手" hidden><div class="head"><b>巡检助手</b><small></small><button aria-label="关闭">×</button></div><div class="messages" role="log"></div><div class="tips"></div><form class="prompt"><input maxlength="360" aria-label="输入问题" placeholder="想查什么？" autocomplete="off"><button aria-label="发送">↑</button></form></div>';
 document.body.append(panel);
 const dialog=$('.dialog'),orb=$('.orb'),field=$('.dialog input');
 const local=location.protocol==='http:'&&location.hostname==='127.0.0.1'&&/^\/agent\/[a-zA-Z0-9_-]{32,}\/$/.test(location.pathname);

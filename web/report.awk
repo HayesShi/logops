@@ -52,7 +52,7 @@ BEGIN {
     print "<!doctype html>"
     print "<html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
     print "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-    print "<title>访问日志报告 · Logops</title><style>"
+    print "<title>Logops · 访问分析</title><style>"
     while ((css_status = getline rule < stylesheet) > 0) print rule
     if (css_status < 0) exit 1
     close(stylesheet)
@@ -81,7 +81,7 @@ END {
     print "<header class=\"banner\"><div class=\"shell heading\">"
     print "<div><div class=\"product\"><i></i> Logops</div><h1>访问分析</h1></div>"
     print "<nav class=\"downloads\" aria-label=\"导出\"><a href=\"report.md\" download>Markdown ↓</a><a class=\"primary\" href=\"summary.csv\" download>CSV ↓</a></nav></div></header>"
-    printf "<main class=\"shell\" data-invalid=\"%d\" data-valid=\"%d\">\n", invalid, total
+    printf "<main class=\"shell\" data-invalid=\"%d\" data-valid=\"%d\" data-range=\"%s\" data-ips=\"%s\">\n", invalid, total,html(ENVIRON["LOGOPS_DATES"]),html(ENVIRON["LOGOPS_IPS"])
     if (invalid) printf "<p>已跳过 %s 行无效记录</p>", integer(invalid)
     print "<dl class=\"metrics\" aria-label=\"关键指标\">"
     metric("有效请求", total, "", "")
@@ -89,7 +89,7 @@ END {
     metric("5xx 请求", errors, "<small>" percent(errors,total) "</small>", "error")
     print "</dl>"
     print "<section class=\"card trend\" aria-labelledby=\"trend-title\">"
-    print "<div class=\"card-head\"><h2 id=\"trend-title\">流量之城</h2><div class=\"switch\"><button aria-pressed=\"true\">全部请求</button><button aria-pressed=\"false\">5xx</button><button aria-pressed=\"false\">4xx</button></div>"
+    print "<div class=\"card-head\"><h2 id=\"trend-title\">分时流量</h2><div class=\"switch\"><button aria-pressed=\"true\">全部请求</button><button aria-pressed=\"false\">5xx</button><button aria-pressed=\"false\">4xx</button></div>"
     peak = 0
     for (i = 0; i < 24; i++) {
         key = sprintf("%02d:00", i)

@@ -66,14 +66,14 @@ const quoteCode=cmd=>'\n\n~~~bash\n'+cmd+'\n~~~\n';
 const mdTable=(labels,records)=>[labels,labels.map(()=>'---'),...records].map(row=>'| '+row.join(' | ')+' |').join('\n');
 const targets={
   reports:['报告中心','reports','#reportCenter'],
-  city:['流量之城','home','.trend'],errors:['错误日志','errors','#records'],
+  city:['分时流量','home','.trend'],errors:['错误日志','errors','#records'],
   urls:['热门路径','home','[aria-labelledby="url-title"]'],status:['状态码','home','[aria-labelledby="status-title"]'],
   trend:['对比趋势','analysis','#compare'],heat:['错误率热力图','analysis','#heat'],
   archive:['历史快照','analysis','#archive'],host:['主机负载','host','#live'],
   services:['容器状态','host','#services'],logs:['访问日志','host','#logs'],tasks:['运维操作','host','#tasks'],
   cpu:['CPU','host','.vitals article:nth-child(1)'],disk:['磁盘','host','.vitals article:nth-child(3)'],memory:['内存','host','.vitals article:nth-child(2)'],
   db:['PostgreSQL','host','#services>div:nth-child(2)'],web:['Nginx','host','#services>div:first-child'],
-  export:['导出报表','home','.downloads'],home:['总览','home','.metrics']
+  export:['导出报表','home','.exportMenu'],home:['总览','home','.metrics']
 };
 let pinned='',previousHour=null;
 function locate(){
@@ -83,6 +83,7 @@ function locate(){
   if(!item||item.hidden)return;
   if(ops.dataset.active===pinned)item.classList.add('selectedService');
   item.classList.remove('flash');void item.offsetWidth;item.classList.add('flash');
+  if(pinned==='export')$('.exportMenu').open=true;
   if(['home','errors','export'].includes(pinned))window.scrollTo({top:0,behavior:reduce?'instant':'smooth'});
   else item.scrollIntoView({behavior:reduce?'instant':'smooth',block:'center'});
   pinned='';
@@ -101,7 +102,7 @@ function jump(id,fromChat=true){
   if(name==='city'&&arg){
     all('.switch button')[arg[0]==='e'?1:arg[0]==='c'?2:0].click();
     previousHour=Number(arg.slice(1));
-    selectHour(previousHour);
+    hold(true);selectHour(previousHour);
   }
   if(name==='errors')setFilters(arg||'',id.split(':')[2]||'',id.split(':').slice(3).join(':'));
   if(name==='errors'&&arg)previousHour=Number(arg);
@@ -148,12 +149,12 @@ const cityAt=(i,mode='r')=>'city:'+mode+i;
 const noData='这份日志没有有效请求。';
 const peakInfo=(arr,name)=>sum(arr)?name+'高峰在 **'+hourText(high(arr))+'**，共 **'+fmt(Math.max(...arr))+' 次**。':'没有'+name+'记录。';
 const codeRows=items.filter(r=>r.cells[0].textContent.startsWith('5')).map(r=>[r.cells[0].textContent,r.cells[1].textContent,rateText(number(r.cells[1]),errorCount)]);
-add('分析','lights','窗户颜色怎么看？',()=>{
+add('分析','lights','当前时段的请求构成',()=>{
   const i=target;
-  return '**'+hourText(i)+' 的请求构成**\n\n'+mdTable(['窗户','请求数','占比'],[
-    ['🔴 5xx',fmt(faults[i]),rateText(faults[i],hourly[i])],['🟡 4xx',fmt(clients[i]),rateText(clients[i],hourly[i])],
-    ['🔵 其他',fmt(hourly[i]-faults[i]-clients[i]),rateText(hourly[i]-faults[i]-clients[i],hourly[i])]
-  ])+'\n\n总览中楼高表示请求量，窗户按本小时占比分配，整窗取近似值。单独选 5xx 或 4xx 时，楼高只计算选中的错误。';
+  return '**'+hourText(i)+' 的请求构成**\n\n'+mdTable(['响应类别','请求数','占比'],[
+    ['5xx',fmt(faults[i]),rateText(faults[i],hourly[i])],['4xx',fmt(clients[i]),rateText(clients[i],hourly[i])],
+    ['其他',fmt(hourly[i]-faults[i]-clients[i]),rateText(hourly[i]-faults[i]-clients[i],hourly[i])]
+  ]);
 },()=>[cityAt(target),'status']);
 add('分析','verify','核心指标汇总',()=>mdTable(['指标','当前报告','核对方式'],[
   ['有效请求',fmt(totalCount),'累加 24 个时段'],['独立 IP',fmt(ips),'按客户端地址去重'],['5xx',fmt(errorCount),'累加 500 至 599']
@@ -180,9 +181,7 @@ const pageTitle=el('h1','sectionName',routeLabels.home);
 const omni=btn('搜索或提问',()=>openPanel(true),'omni','Search');omni.append(el('kbd','','Ctrl K'));
 $('.heading').prepend(pageTitle,omni);
 rail.append(el('span',local?'hostState':'offline',local?'连接中':'离线报告'));
-document.addEventListener('keydown',e=>{
-  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();openPanel(true)}
-});
+
 const logPage=page('errors','<section class="card big" id="records"><div class="linehead"><h2>5xx 请求 <small></small></h2><button class="saveRows">导出筛选结果</button></div><div class="logFilters"><input type="search" autocomplete="off" placeholder="搜索路径、IP 或方法" aria-label="搜索错误日志"><select aria-label="选择小时"></select><select aria-label="选择状态码"></select><button>重置</button></div><div class="eventBars" aria-label="按小时分布"></div><div class="eventScroll"><table><thead><tr><th>时间</th><th>客户端 IP</th><th>方法</th><th>路径</th><th>状态码</th></tr></thead><tbody></tbody></table></div><div class="pager"></div></section>');
 const [timeFilter,codeFilter]=all('.logFilters select'),searchBox=$('.logFilters input');
 timeFilter.add(new Option('全部时段',''));
@@ -205,7 +204,7 @@ function paintLogs(){
     const tr=el('tr');
     row.forEach((value,i)=>{
       const td=el('td');
-      if([1,2,3,4].includes(i))td.append(btn(value,()=>{if(i===4)codeFilter.value=value;else searchBox.value=value;filterEvents()}));
+      if([1,2,3,4].includes(i))td.append(btn(value,()=>{if(i===4)codeFilter.value=value;else{exactUrl=i===3?value:null;searchBox.value=value}filterEvents()}));
       else td.textContent=value;
       tr.append(td);
     });
@@ -221,18 +220,27 @@ function paintLogs(){
   prev.disabled=!pageNum;next.disabled=pageNum>=pages-1;
   $('.pager').replaceChildren(prev,el('span','',fmt(pageNum+1)+' / '+fmt(pages)),next);
 }
+let exactUrl=null;
+function exactPath(path){
+  jump('errors',false);
+  exactUrl=path;searchBox.value=path;filterEvents();
+}
 function filterEvents(){
   pageNum=0;
+  searchBox.title=exactUrl===null?'搜索路径、IP 或方法':'精确匹配请求路径，编辑以切换至模糊搜索';
   const query=searchBox.value.trim().toLowerCase(),h=timeFilter.value,c=codeFilter.value;
   const counts=hourly.map(()=>0);
   matching=events().filter(row=>{
-    if((c&&row[4]!==c)||(query&&!row.slice(1,4).some(v=>v.toLowerCase().includes(query))))return false;
+    if(c&&row[4]!==c)return false;
+    if(exactUrl!==null ? row[3]!==exactUrl : query&&!row.slice(1,4).some(v=>v.toLowerCase().includes(query)))return false;
     const when=Number(row[0].slice(12,14));counts[when]++;
     return !h||when===+h;
   });
 
   $('#records h2 small').textContent=fmt(matching.length)+' / '+fmt(errorCount);
   $('.saveRows').disabled=!matching.length;
+  $('.eventBars').hidden=!counts.some(Boolean);
+  $('.pager').hidden=!matching.length;
   const max=Math.max(...counts,1);
   $('.eventBars').replaceChildren(...counts.map((n,i)=>{
     const label=hourText(i)+' · '+fmt(n)+' 次';
@@ -245,13 +253,14 @@ function filterEvents(){
   paintLogs();
 }
 function setFilters(h='',code='',text=''){
-  searchBox.value=text;timeFilter.value=h;codeFilter.value=code;filterEvents();
+  exactUrl=null;searchBox.value=text;timeFilter.value=h;codeFilter.value=code;filterEvents();
 }
 function syncPage(name){
   pageTitle.textContent=routeLabels[name];
   if(name==='errors'&&!eventsCache)filterEvents();
 }
-searchBox.oninput=timeFilter.onchange=codeFilter.onchange=filterEvents;
+searchBox.oninput=()=>{exactUrl=null;filterEvents()};
+timeFilter.onchange=codeFilter.onchange=filterEvents;
 $('.logFilters button').onclick=()=>setFilters();
 $('.saveRows').onclick=()=>{
   const csv=Papa.unparse({fields:['time','ip','method','url','status'],data:matching},{escapeFormulae:true});
@@ -266,7 +275,7 @@ function drillRow(row,fn){
   row.tabIndex=0;row.classList.add('clickRow');row.title='筛选相关 5xx 日志';
   row.onclick=fn;row.addEventListener('keydown',e=>{if(e.key==='Enter')fn()});
 }
-for(const r of urls)drillRow(r,()=>jump('errors:::'+r.cells[0].textContent,false));
+for(const r of urls)drillRow(r,()=>exactPath(r.cells[0].textContent));
 for(const r of items)if(/^5/.test(r.cells[0].textContent))drillRow(r,()=>jump('errors::'+r.cells[0].textContent,false));
 const more=btn('全部 5xx ↗',()=>jump('errors',false),'seeAll');
 $('#status-title').parentElement.append(more);
@@ -342,7 +351,7 @@ function analyzeQuery(q){
   else if(/容器|健康|服务状态/.test(text))route='services';
   else if(/主机|负载|运维|资源占用/.test(text))route='host';
   else if(/历史|近七天|快照/.test(text))route='archive';
-  else if(/双语|中英|latex|报告中心|流量报告|异常报告|质量报告|分析报告|pdf|ai\s*分析/i.test(text))route='reports:'+(/质量|核验/.test(text)?2:/5xx|异常|错误/.test(text)?1:0);
+  else if(/公文|核验报告|双语|中英|latex|报告中心|流量报告|异常报告|质量报告|分析报告|pdf|ai\s*分析/i.test(text))route='reports:'+(/质量|核验/.test(text)?2:/5xx|异常|错误/.test(text)?1:0);
   else if(/下载|导出|报表文件/.test(text))route='export';
   else if(/热力|错误率|失败率/.test(text))route=h===null?'heat':'heat:'+h;
   else if(/相关性|对比|趋势|曲线/.test(text))route='trend';

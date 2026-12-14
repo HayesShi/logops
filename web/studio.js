@@ -6,7 +6,7 @@ $('.heading').insertBefore(dock,$('.downloads'));
 $('.product').innerHTML=icon('Layers')+'Logops';
 $('.downloads a').innerHTML=icon('FileText')+'<span>Markdown</span>';
 $('.downloads .primary').innerHTML=icon('ArrowDownToLine')+'CSV';
-$('.trend h2').insertAdjacentHTML('afterbegin',icon('Building2'));
+
 const views={home:pages,analysis:[],host:[],errors:[],reports:[]};
 const plots=[];
 let view='home';
@@ -22,58 +22,38 @@ function show(name){
   if(document.querySelector('.sectionName'))syncPage(name);
   for(const [key,list] of Object.entries(views))for(const el of list)el.hidden=key!==name;
   all('.dock button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.id===name)));
-  if(!reduce)anime({targets:views[name],translateY:[12,0],opacity:[0,1],duration:410,delay:anime.stagger(36),easing:'easeOutCubic'});
+  if(!reduce && document.querySelector('.sectionName')){
+    anime.remove(views[name]);
+    anime({targets:views[name],translateY:[5,0],opacity:[0.4,1],duration:220,easing:'easeOutQuad'});
+  }
   window.scrollTo(0,0);
   if(name==='analysis'&&!$('#compare .uplot'))makeGraph('#compare',[Array.from({length:24},(_,i)=>i),hourly,faults],['请求','5xx'],false);
   if(name==='host')updateHost();
   if(name==='home') requestAnimationFrame(()=>{resize();refresh()});
 }
-for(const [id,label,picto] of [['home','总览','Building2'],['analysis','趋势','ChartSpline'],['errors','错误','CircleAlert'],...(local?[['host','运维','Server']]:[]),['reports','报告','FileText'],['bot','助手','Sparkles']]){
+for(const [id,label,picto] of [['home','总览','Activity'],['analysis','趋势','ChartSpline'],['errors','错误','CircleAlert'],...(local?[['host','运维','Server']]:[]),['reports','报告','FileText'],['bot','助手','Sparkles']]){
   const b=document.createElement('button');b.dataset.id=id;b.innerHTML=icon(picto)+'<span>'+label+'</span>';
   b.onclick=()=>show(id);dock.append(b);
 }
-function magnify(parent,children){
-  const items=[...children];
-  if(reduce||!matchMedia('(hover:hover)').matches)return;
-  function set(x){
-    for(const el of items){
-      const rect=el.getBoundingClientRect(),delta=(rect.left+rect.width/2-x)/rect.width;
-      const factor=Number.isFinite(x)?Math.exp(-delta*delta*1.5):0;
-      el.style.setProperty('--zoom',factor.toFixed(3));
-    }
-  }
-  parent.addEventListener('pointermove',e=>set(e.clientX));
-  parent.addEventListener('pointerleave',()=>set(Infinity));
-}
-magnify(dock,dock.children);
-magnify($('.metrics'),all('.metric'));
 function mini(data,color){
   const max=Math.max(1,...data);
   const path=data.map((n,i)=>(i?'L':'M')+i*5+' '+(36-32*n/max)).join(' ');
   return '<svg class="mini" viewBox="0 0 115 40" aria-hidden="true"><path fill="'+color+'" opacity=".12" d="'+path+' L115 40 L0 40Z"/><path d="'+path+'" fill="none" stroke="'+color+'" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 }
 const statsEls=all('.metric');
-for(const [i,id] of ['Activity','Users','TriangleAlert'].entries()){
-  statsEls[i].querySelector('dt').insertAdjacentHTML('afterbegin',icon(id));
-}
-statsEls[0].insertAdjacentHTML('beforeend',mini(hourly,'#1b9478'));
-statsEls[2].insertAdjacentHTML('beforeend',mini(faults,'#e16644'));
-statsEls[1].insertAdjacentHTML('beforeend','<div class="peers" aria-hidden="true"></div>');
 const ips=number(statsEls[1].querySelector('strong'));
-for(let i=0;i<Math.min(ips,48);i++)$('.peers').append(document.createElement('i'));
-if(!reduce)anime({targets:'.peers i',opacity:[0,1],scale:[.1,1],delay:anime.stagger(13),easing:'easeOutBack',duration:550});
 for(let i=0;i<24;i++){
   const rate=hourly[i]?faults[i]/hourly[i]:0;
   const cell=document.createElement('button');cell.style.setProperty('--rate',rate.toFixed(4));
   cell.innerHTML='<span>'+String(i).padStart(2,'0')+':00</span><strong>'+(hourly[i]?(100*rate).toFixed(1)+'%':'—')+'</strong>';
   cell.title=fmt(faults[i])+' / '+fmt(hourly[i]);
-  cell.onclick=()=>{show('home');all('.switch button')[1].click();selectHour(i)};
+  cell.onclick=()=>{show('home');all('.switch button')[1].click();hold(true);selectHour(i)};
   $('#heat').append(cell);
 }
 function makeGraph(selector,data,names,live){
   const el=$(selector),palette=['#198971','#df684a','#7169d4'];
   const options={width:Math.max(230,el.clientWidth),height:265,legend:{show:false},cursor:{drag:{x:false,y:false}},
-    scales:{x:{time:false},y:{range:live?[0,100]:(u,min,max)=>[0,Math.max(1,max*1.12)]}},
+    scales:{x:live?{time:false,range:(u,min,max)=>[Math.min(min,max-60),max+1]}:{time:false},y:{range:live?[0,100]:(u,min,max)=>[0,Math.max(1,max*1.12)]}},
     series:[{},...names.map((label,i)=>({label,stroke:palette[i],width:2.5,fill:palette[i]+'12',points:{show:true,size:5}}))],
     axes:[{stroke:'#706d69',grid:{show:false},incrs:[1,2,3,4,6,12,15,30,60,120,300],space:60,values:(u,xs)=>xs.map(n=>live?new Date(n*1000).toLocaleTimeString('zh-CN',{hour12:false}):String(n).padStart(2,'0')+':00')},{size:54,stroke:'#706d69',grid:{stroke:'#ebe8e2',width:1},values:(u,ys)=>ys.map(n=>fmt(n)+(live?'%':''))}],
     hooks:{setCursor:[u=>{
@@ -235,6 +215,6 @@ if(local){
   updateHost();setInterval(updateHost,5000);
 }
 $('.dialog form:not(.secret) button').innerHTML=icon('Send');
-$('.dialog .head b').insertAdjacentHTML('afterbegin',icon('Bot'));
+$('.dialog .head b').insertAdjacentHTML('afterbegin',icon('Sparkles'));
 $('.dialog .head button:last-child').innerHTML=icon('X');
 show('home');

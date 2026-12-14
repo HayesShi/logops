@@ -97,13 +97,13 @@ awk '$9 ~ /^5[0-9][0-9]$/ {n++} END {print n+0}' data/logs/access.log
 
 ## 看板与运维台
 
-总览的楼高反映同一模式下的相对请求量。悬停只切换高亮、机器人和读数。总览里红窗代表 5xx，黄窗代表 4xx，蓝窗代表其他请求。按小时占比取整，低流量楼层可能没有足够窗格，精确数量以图例为准。点击「趋势分析」查看请求与 5xx 的同轴对比，点击某一格错误率可返回相应小时。橙色方格显示该小时 5xx 占该小时全部请求的比例，城市读数的百分比则以当前模式的全天数量为分母。
+总览按日志原始小时合并不同日期的请求，曲线标记 24 个整点分组。切换全部、5xx、4xx 后纵轴按所选序列调整。指向曲线查看时段构成，点击锁定，再点一次或按 Esc 解除。右侧占比的分母是该小时全部请求。独立 IP 按整批日志去重，小时小图则按时段去重。点击「趋势分析」可对照同轴的请求与 5xx 数量。
 
-按 Ctrl+K 唤出助手。输入「打开十二点的 5xx」，再输入「其中只看 503」，可在保留小时的情况下查看筛选结果。点击状态码或路径也能进入错误日志。网页使用 [Papa Parse](https://github.com/mholt/PapaParse) 解析嵌入的错误记录并生成筛选后的 CSV。HTML 现在含完整 5xx 请求明细，包括客户端 IP 与路径，使用真实数据时请限制文件分发范围。
+按 Ctrl+K 快速查找页面、路径或状态码，输入 12:00 503 直接定位时段和错误码。点击「智能助手」打开对话。输入「打开十二点的 5xx」，再输入「其中只看 503」，可在保留小时的情况下查看筛选结果。点击状态码或路径也能进入错误日志。网页使用 [Papa Parse](https://github.com/mholt/PapaParse) 解析嵌入的错误记录并生成筛选后的 CSV。HTML 现在含完整 5xx 请求明细，包括客户端 IP 与路径，使用真实数据时请限制文件分发范围。
 
 常见问题根据当前报表在浏览器本地计算。已连接 DeepSeek 时，开放问题可由模型返回站内目标，前端只接受预设页面。助手用 [markdown-it](https://github.com/markdown-it/markdown-it) 渲染回答，禁用原始 HTML、外链和图片加载，用 [KaTeX](https://github.com/KaTeX/KaTeX) 转换公式。任务执行与页面跳转分开处理。
 
-开源资源保存在 web/vendor，生成报告时连同许可证嵌入 HTML。使用 [Anime.js 3.2.2](https://github.com/juliangarnier/anime) 处理面板与点阵过渡，[uPlot 1.6.31](https://github.com/leeoniya/uPlot) 绘制时间序列，[Lucide 0.468.0](https://github.com/lucide-icons/lucide) 提供图标。[许可文本](web/vendor/LICENSES.txt) 随源码分发。楼群和机器人由项目 Canvas 绘制。
+开源资源保存在 web/vendor，生成报告时连同许可证嵌入 HTML。使用 [Anime.js 3.2.2](https://github.com/juliangarnier/anime) 处理面板过渡，[uPlot 1.6.31](https://github.com/leeoniya/uPlot) 绘制时间序列，[Lucide 0.468.0](https://github.com/lucide-icons/lucide) 提供图标。[许可文本](web/vendor/LICENSES.txt) 随源码分发。首页主图使用 Canvas，折线间采用保形插值，读数来自日志的逐小时统计。
 
 运行随交付包单独提供的 Python 选装助手才有「运维」入口。实时负载来自 Linux 主机，主看板来自本次分析的文件。历史快照按日期归档，有几天就显示几天。操作方法见交付目录的离线运行说明。
 
