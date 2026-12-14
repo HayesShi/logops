@@ -6,7 +6,17 @@ Logops 用 Bash 分析 Nginx Combined 访问日志，生成浏览器报告、Mar
 
 适用环境为 Ubuntu 22.04、Docker 24 和 Compose v2。当前用户需能运行 `docker ps`。
 
-在离线包目录预先导入镜像，进入新克隆的目录再执行下面三条命令。演示 Makefile 需预装 GNU Make。已有项目升级时请把 `.env.example` 新增字段补入原 `.env`，保留旧密码。
+在项目目录执行以下三条命令。首次运行前请按下方步骤导入镜像。
+
+```bash
+./init.sh
+./deploy.sh
+./check.sh
+```
+
+### 离线准备
+
+从 [Releases](https://github.com/HayesShi/logops/releases/latest) 下载离线包，解压后在该目录执行以下命令。已克隆源码时只需导入镜像。使用 Makefile 需预装 GNU Make。
 
 ```bash
 docker load -i nginx-base.tar.gz
@@ -16,29 +26,7 @@ git clone logops.bundle logops
 cd logops
 ```
 
-```bash
-./init.sh
-./deploy.sh
-./check.sh
-```
-
 首次运行会生成 10 万行样例日志。打开部署命令打印的地址，默认是 `http://127.0.0.1:8080/report/`。端口在 `.env` 中配置。分析脚本也可以单独运行，运行后可直接打开 `out/index.html`。
-
-## 公文报告
-
-打开「报告中心」，选择访问流量、异常响应或日志核验。主送、署名、成文日期可改。默认采用项目内部无印章报告稿，中文正文和附件在前，英文译文和附件在后。图表只放在附件内。按日志原始小时跨日统计，时段不代表一次连续事故。没有分母时占比记为长横线。
-
-- 点击 LaTeX 下载独立源文件。在空目录用 `xelatex -no-shell-escape 文件名.tex` 编译。文档会在同目录生成配套文档类。需要 memoir、ctex、xeCJK、fontspec、booktabs、tabularx。正文和附件分别起页，页码连续。
-- 点击 HTML 下载独立预览。打印选 A4，缩放 100%，关闭浏览器页眉页脚。正式排版以 XeLaTeX 为准。
-- 本机运维台可在「API 设置」连接 DeepSeek。点「AI 分析」只请求中英文核查建议，不执行运维任务。服务会发送问题、日志汇总、近七天汇总、主机资源使用量和容器状态。报告数字由本地汇总计算。建议只留在当前页，刷新前请先导出并人工复核。静态版不接收密钥。
-
-### 格式与来源
-
-中文稿参照 [GB/T 9704—2012](https://openstd.samr.gov.cn/bzgk/std/newGbInfo?hcno=F3CC9BEF482524C895FDA7A08BB4A70E) 第 5、7 章。采用 A4、上 37 mm、左 28 mm、版心 156 × 225 mm，按每面 22 行、每行 28 字设计。标题二号，正文三号仿宋，一级标题黑体，页码四号，奇偶页分列。英文是项目提供的译文。主送、落款、日期须由出稿人核实。无真实签发信息时不生成版头、印章、发文字号或印发版记。
-
-[web/gongwen.tex](web/gongwen.tex) 改编自 [CTAN gbt9704 0.1.4](https://ctan.org/pkg/gbt9704) 的 gbt9704.cls，按 [LPPL 1.3c](https://www.latex-project.org/lppl/lppl-1-3c/) 发布，原始文件 SHA-256 记录在源码首部。[上游仓库](https://github.com/songwupei/gbt9704-latex)。保留 memoir、ctex 与主送、附件等组件，移除表情、财务和红头依赖，调整字距、版心、标题、落款和奇偶页码，另名发行。未嵌入字体文件。优先用已授权安装的方正小标宋简体，缺失时标题回退至华文中宋或 Fandol 宋体，并在编译日志提示。缺少仿宋时采用 Fandol 仿宋。替代字体样张仅供校阅。
-
-指标口径参考 [Google SRE](https://sre.google/sre-book/monitoring-distributed-systems/)、[RFC 9110 §15.6](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.6) 和[英国政府数据质量框架](https://www.gov.uk/government/publications/the-government-data-quality-framework/the-government-data-quality-framework)中的有效性、一致性维度。六项核验为项目自定，不代表外部认证。
 
 ## 报告怎么读
 
@@ -132,6 +120,22 @@ awk '$9 ~ /^5[0-9][0-9]$/ {n++} END {print n+0}' data/logs/access.log
 
 - 报告采用总览、小时分布、URL 和状态码的阅读顺序，参考 [GoAccess](https://github.com/allinurl/goaccess)。
 - Compose 配置与运行文档的组织参考 [Docker Awesome Compose](https://github.com/docker/awesome-compose)。镜像使用 [NGINX Unprivileged](https://github.com/nginx/docker-nginx-unprivileged)。
+
+## 公文报告
+
+打开「报告中心」，选择访问流量、异常响应或日志核验。主送、署名、成文日期可改。默认采用项目内部无印章报告稿，中文正文和附件在前，英文译文和附件在后。图表只放在附件内。按日志原始小时跨日统计，时段不代表一次连续事故。没有分母时占比记为长横线。
+
+- 点击 LaTeX 下载独立源文件。在空目录用 `xelatex -no-shell-escape 文件名.tex` 编译。文档会在同目录生成配套文档类。需要 memoir、ctex、xeCJK、fontspec、booktabs、tabularx。正文和附件分别起页，页码连续。
+- 点击 HTML 下载独立预览。打印选 A4，缩放 100%，关闭浏览器页眉页脚。正式排版以 XeLaTeX 为准。
+- 本机运维台可在「API 设置」连接 DeepSeek。点「AI 分析」只请求中英文核查建议，不执行运维任务。服务会发送问题、日志汇总、近七天汇总、主机资源使用量和容器状态。报告数字由本地汇总计算。建议只留在当前页，刷新前请先导出并人工复核。静态版不接收密钥。
+
+### 格式与来源
+
+中文稿参照 [GB/T 9704—2012](https://openstd.samr.gov.cn/bzgk/std/newGbInfo?hcno=F3CC9BEF482524C895FDA7A08BB4A70E) 第 5、7 章。采用 A4、上 37 mm、左 28 mm、版心 156 × 225 mm，按每面 22 行、每行 28 字设计。标题二号，正文三号仿宋，一级标题黑体，页码四号，奇偶页分列。英文是项目提供的译文。主送、落款、日期须由出稿人核实。无真实签发信息时不生成版头、印章、发文字号或印发版记。
+
+[web/gongwen.tex](web/gongwen.tex) 改编自 [CTAN gbt9704 0.1.4](https://ctan.org/pkg/gbt9704) 的 gbt9704.cls，按 [LPPL 1.3c](https://www.latex-project.org/lppl/lppl-1-3c/) 发布，原始文件 SHA-256 记录在源码首部。[上游仓库](https://github.com/songwupei/gbt9704-latex)。保留 memoir、ctex 与主送、附件等组件，移除表情、财务和红头依赖，调整字距、版心、标题、落款和奇偶页码，另名发行。未嵌入字体文件。优先用已授权安装的方正小标宋简体，缺失时标题回退至华文中宋或 Fandol 宋体，并在编译日志提示。缺少仿宋时采用 Fandol 仿宋。替代字体样张仅供校阅。
+
+指标口径参考 [Google SRE](https://sre.google/sre-book/monitoring-distributed-systems/)、[RFC 9110 §15.6](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.6) 和[英国政府数据质量框架](https://www.gov.uk/government/publications/the-government-data-quality-framework/the-government-data-quality-framework)中的有效性、一致性维度。六项核验为项目自定，不代表外部认证。
 
 ## 分工表
 
