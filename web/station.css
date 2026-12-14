@@ -1,0 +1,66 @@
+.stationEntry{background:#fff;border:1px solid #cdd6db;color:#233849;font-size:13px;border-radius:5px;padding:8px 12px;cursor:pointer}
+.station{position:fixed;inset:0;margin:0 auto;width:100%;height:100dvh;max-width:none;max-height:none;border:0;background:#f6f7f8;color:#1f2a34;padding:0;overflow:auto;font:14px/1.55 "Microsoft YaHei UI",sans-serif;font-variant-numeric:tabular-nums}
+body:has(.station[open]){overflow:hidden}
+.station [hidden]{display:none!important}
+.station header,.station nav,.station .controls,.station .transport,.station .stageHead,.station .grant{display:flex;align-items:center;gap:12px}
+.station header{background:#162633;color:white;padding:0 max(4%,(100% - 1290px)/2);height:65px;gap:28px}
+.station header b{font-size:18px;white-space:nowrap}
+.station header i{color:#ff7144;font:bold italic 22px Arial;margin-right:6px}
+.station .who{margin-left:auto;color:#bed0dc;white-space:nowrap}
+.station button,.station input,.station select{font:inherit;padding:7px 13px;border-radius:5px;border:1px solid #ccd4d9;background:white;color:#243848;cursor:pointer}
+.station button:hover{background:#edf3f6}
+.station nav{gap:0;height:100%;overflow:auto}
+.station header button{border:none;background:none;color:#c0ced7;white-space:nowrap;border-radius:0;height:100%;padding:0 15px}
+.station header button:hover,.station header button[aria-pressed=true]{background:#263c4d;color:white;box-shadow:inset 0 -3px #fb7445}
+.station .closeStation{font-size:26px}
+.stationBody{width:92%;max-width:1290px;margin:26px auto 54px}
+.station .brief,.station form button,.station .play{background:#203744;color:white;border-color:#203744}
+.station .brief{margin-left:auto}.station .brief:hover,.station .play:hover,.station form button:hover{background:#334f63}
+.station .notice:not(:empty){margin:16px 0;color:#9e451a}
+.station .metricsRow{display:grid;grid-template-columns:1.6fr repeat(4,1fr);margin:26px 0;gap:14px}
+.station .metricsRow>div{border-left:1px solid #d5dbe0;padding-left:24px}
+.station .metricsRow>div:first-child{border:none;padding:0}
+.station .metricsRow strong,.station .point strong{display:block;font:500 clamp(20px,2vw,31px)/1.6 Consolas,monospace;letter-spacing:-1px}
+.station .metricsRow span,.station .stageHead span,.station p,.station .point span,.station .origin{color:#627381;font-size:13px}
+.station .metricsRow>div:nth-child(4) strong{color:#c54a29}
+.station .stage,.station .lower{display:grid;grid-template-columns:minmax(0,1fr) 245px;gap:0;background:white;border:1px solid #dce1e5;border-radius:8px}
+.station .stageContent,.station aside,.station .lower section{padding:21px 24px;min-width:0}
+.station aside,.station .lower section+section{border-left:1px solid #dce1e5}
+.station .stageHead button{margin-left:auto;padding:4px 10px;font-size:12px}
+.station canvas{display:block;width:100%;height:260px;touch-action:none;cursor:crosshair;margin:12px 0}
+.station .transport input{width:0;flex:1;accent-color:#d6532f;min-width:45px;padding:0}
+.station output,.station time,.station .point b,.station code{font:14px Consolas,monospace}
+.station .point div,.station .listing button{display:flex;justify-content:space-between;gap:12px;padding:11px 0;border:0;border-bottom:1px solid #edf0f2;width:100%;align-items:center}
+.station .point strong{margin:12px 0 18px}
+.station .lower{margin-top:18px;grid-template-columns:1.4fr 1fr}
+.station h3{margin:0 0 12px;font-size:16px}
+.station .listing{overflow:auto;max-height:235px}
+.station .listing b{color:#c24b29}.station .listing code{display:block;padding:8px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.station .sheet{overflow:auto;margin:14px 0 22px;background:white;border:1px solid #dce1e5;border-radius:6px}
+.station table{width:100%;table-layout:auto;border-collapse:collapse}
+.station td,.station th{padding:13px 17px;text-align:left;white-space:nowrap;border-bottom:1px solid #edf0f2}
+.station th{background:#edf1f3}
+.station .rules{max-width:530px;background:white;border:1px solid #dce1e5;padding:26px}
+.station .rules label{display:flex;align-items:center;justify-content:space-between;margin:12px 0}
+.station .rules input{width:124px}.station .invite{width:100%}
+.station p{margin:10px 0;line-height:1.9;white-space:pre-line}
+@media(max-width:960px){.station header{flex-wrap:wrap;height:auto;gap:6px;padding-top:10px}.station nav{order:4;width:100%;height:46px}.station .stage,.station .lower{grid-template-columns:100%}.station .point{display:flex;flex-wrap:wrap;gap:12px}.station .point div{width:auto}.station .metricsRow{grid-template-columns:repeat(3,1fr)}.station .stageHead span{display:none}.station .controls,.station .grant{flex-wrap:wrap}.station .stageContent,.station aside,.station .lower section{padding:14px}}
+@media(max-width:650px){.stationEntry{font-size:12px;padding:7px 8px}.heading .toReports{display:none!important}.station .metricsRow>div{padding-left:8px}.station .metricsRow>div:first-child{grid-column:1/-1}.station .metricsRow{grid-template-columns:repeat(2,1fr);margin:15px 0}.station .controls{gap:7px}.station .controls select{width:100%}.station .transport{gap:6px}.station .transport button,.station .transport select{padding:6px}.station .point strong{width:100%;margin:0}.station .listing button{font-size:12px}.station .listing time{font-size:11px}.station .grant input{max-width:155px}}
+
+.heading .stationEntry{margin-left:auto;white-space:nowrap}
+.heading .stationEntry+.exportMenu{margin-left:0}
+.station .stageHead{flex-wrap:wrap}
+.station .legend{display:flex;gap:14px;font-size:12px;margin:13px 0 0 44px}
+.station .legend span:before{content:'';display:inline-block;width:9px;height:9px;background:#446f87;margin-right:5px}
+.station .legend span:nth-child(2):before{background:#db532f}
+.station .legend span:nth-child(3):before{height:1px;width:15px;vertical-align:middle;background:#db532f}
+.station .point .phase{display:block;width:100%;color:#08745e;font-size:13px}
+.station .point .phase.hot{color:#bf411b}
+.station .leadPath{font:14px Consolas,monospace;margin-bottom:16px;overflow-wrap:anywhere}
+.station .traceLink{margin-top:10px;font-size:12px}
+.station .point strong{margin-bottom:4px}
+.station .metricsRow>div:first-child strong{font-size:clamp(17px,2vw,28px)}
+.station .notice:empty{display:none}
+.station .controls select{max-width:100%}
+@media(max-width:680px){.heading .sectionName{font-size:18px!important}.heading .period{font-size:11px;bottom:6px}.heading .stationEntry,.heading .exportMenu summary{font-size:12px;padding:6px}.heading .stationEntry{margin-bottom:10px}.station .legend{margin-left:0}.station .stageHead strong{font-size:13px}}
+@media(max-width:355px){.heading .period{display:none}.heading .sectionName{margin-bottom:0!important}.heading .stationEntry{margin-bottom:0}}

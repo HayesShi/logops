@@ -436,6 +436,9 @@ async function localReply(info){
 async function ask(q,task=false,explicit=''){
   if(!q||field.disabled)return;
   if(/sk-[A-Za-z0-9_-]{10,}/.test(q)){field.value='';say('请在密钥设置中连接。');return}
+  if(/事件中心|告警中心|故障回放|时间线回放|操作审计|配置阈值|历史对比|导入日志|上传日志|用户权限|实时日志流/.test(q)){
+    field.value='';openPanel(false);window.openStation(q);return;
+  }
   const info=analyzeQuery(q);
   const search=/去看|看一下|打开|跳转|定位|在哪|带我|看看|查看|给我看|显示|找|切到|筛选|搜|转到|进入|前往/.test(q);
   const action=task||(!search&&!/如何|怎么|为什么|什么是|不要|别|取消|[?？]/.test(q)&&/检查服务|执行巡检|巡检一下|运行巡检|备份|恢复演练|重新生成|生成报告|更新报告|刷新报|镜像对比|轮转|归档|重启|执行部署|恢复服务|修复服务|同步入库/.test(q));
