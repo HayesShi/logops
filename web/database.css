@@ -1,0 +1,59 @@
+.station .dbWorkspace{--db-line:#d7dfe7;--db-ink:#203346;--db-muted:#64798e;color:var(--db-ink);font-size:13px}
+.station .dbHeader{display:flex;align-items:center;justify-content:space-between;gap:15px;margin-bottom:15px}
+.station .dbHeader h2{margin:0;font-size:23px;letter-spacing:-.4px}
+.station .dbStatus{margin-left:auto;color:#7c5660;font-size:12px}
+.station .dbStatus.connected{color:#1a704c}
+.station .dbRefresh{display:flex;gap:6px;align-items:center;font-size:12px;padding:7px 11px;border-radius:3px}
+.station .dbRefresh svg{width:14px;height:14px}
+.station .dbMetrics{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));background:white;border:1px solid var(--db-line);border-radius:4px;margin-bottom:15px}
+.station .dbMetrics>div{padding:14px 18px;border-right:1px solid var(--db-line);min-width:0}
+.station .dbMetrics>div:last-child{border-right:none}
+.station .dbMetrics span{font-size:12px;color:var(--db-muted);display:block}
+.station .dbMetrics strong{margin-top:5px;font:600 22px/1.2 Consolas,"Microsoft YaHei UI",monospace;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#1d384f}
+.station .dbLayout{display:grid;grid-template-columns:240px minmax(0,1fr);background:white;border:1px solid var(--db-line);border-radius:4px;min-height:460px;overflow:hidden}
+.station .dbExplorer{border:0;border-right:1px solid var(--db-line);background:#f8fafc;padding:14px;min-width:0}
+.station .dbExplorer h3{font-size:14px;margin:0 0 12px}
+.station .dbExplorer h4{font-size:12px;color:#4c6680;margin:16px 0 7px}
+.station .dbTree{display:grid;gap:2px}
+.station .dbTreeRow{display:flex;gap:8px;align-items:center;padding:5px 8px;color:#354f67}
+.station .dbTreeRow svg,.station .dbTreeSelected svg,.station .dbTreeLink svg{width:15px;height:15px}
+.station .dbTreeSelected,.station .dbTreeLink{display:flex;gap:8px;align-items:center;border:0;background:transparent;text-align:left;padding:6px 7px 6px 48px;color:#3f5f7d;border-radius:3px;font-size:13px}
+.station .dbTreeLink{padding-left:58px;font-size:12px}
+.station .dbTreeSelected.active,.station .dbTreeLink.active{background:#e5effb;color:#245b91;font-weight:650}
+.station .dbBreakdown{display:grid;gap:4px}
+.station button.dbMetricType{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 6px;text-align:left;background:white;border:1px solid #dbe3eb;border-radius:3px;padding:6px 7px;font-size:11px;color:#405d78}
+.station .dbMetricType b{font:12px Consolas,monospace;color:#233c54}
+.station .dbMetricTrack{grid-column:1/-1;display:block;height:3px;background:#e7edf3;overflow:hidden}
+.station .dbMetricTrack i{display:block;height:100%;background:#597fa5}
+.station .dbMain{min-width:0}
+.station .dbTabs{display:flex;gap:3px;align-items:stretch;border-bottom:1px solid var(--db-line);padding:0 13px;height:45px}
+.station .dbTab{border:0;border-radius:0;border-bottom:2px solid transparent;background:white;color:#526a83;font-size:13px;padding:0 14px}
+.station .dbTab[aria-pressed=true]{border-bottom-color:#2769ae;color:#24588f;font-weight:650}
+.station .dbContent{padding:14px;min-width:0}
+.station .dbFilters{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.station .dbFilters select{font-size:12px;padding:6px 9px;border-radius:3px;max-width:100%}
+.station .dbResultCount{margin-left:auto;color:#617990;font-variant-numeric:tabular-nums;font-size:12px}
+.station .dbTableScroll{overflow:auto;border:1px solid var(--db-line);border-radius:3px;max-height:520px}
+.station .dbDataTable{border-collapse:separate;border-spacing:0;table-layout:auto;width:100%;font-size:12px;color:#233d55}
+.station .dbDataTable th{background:#edf2f7;border-bottom:1px solid #cbd6e1;position:sticky;top:0;z-index:1;text-align:left;padding:8px 11px;font-family:Consolas,monospace}
+.station .dbDataTable td{padding:8px 11px;border-right:1px solid #ecf0f4;border-bottom:1px solid #edf0f4;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;font-family:Consolas,"Microsoft YaHei UI",monospace}
+.station .dbDataTable tbody tr:nth-child(2n){background:#f8fafc}
+.station .dbDataTable tbody tr:hover{background:#eaf3fc}
+.station .dbEmpty{color:#6b7f92;padding:15px;text-align:center}
+.station .dbPager{display:flex;justify-content:flex-end;align-items:center;gap:10px;margin-top:11px}
+.station .dbPager span{font:12px Consolas,monospace;color:#4c6881}
+.station .dbPagerButton{font-size:12px;padding:5px 9px;border-radius:3px}
+.station .dbPagerButton:disabled{opacity:.45;cursor:not-allowed}
+.station .dbNote{margin:8px 0 0;color:#59738a;font-size:12px;min-height:18px}
+.station .dbDays{margin-top:15px;background:white;border:1px solid var(--db-line);border-radius:4px;padding:13px 17px}
+.station .dbDaysHeader{display:flex;align-items:baseline;gap:12px}
+.station .dbDaysHeader h3{font-size:14px;margin:0}
+.station .dbDaysHeader span{font-size:12px;color:#657c91}
+.station .dbDaysChart{display:flex;gap:8px;padding:10px 0 0;min-height:118px;overflow:auto;justify-content:flex-start}
+.station button.dbDay{flex:0 0 62px;display:grid;gap:4px;justify-items:center;align-content:end;border:0;padding:2px 5px;background:white;color:#405e78;font-size:11px}
+.station button.dbDay:hover{background:#edf4fb}
+.station .dbDayPlot{display:flex;align-items:flex-end;justify-content:center;width:100%;height:63px}
+.station .dbDayPlot i{display:block;width:28px;background:#3b72a4;border-radius:2px 2px 0 0}
+.station .dbDay time{font:11px Consolas,monospace}
+@media(max-width:960px){.station .dbMetrics{grid-template-columns:repeat(3,minmax(0,1fr))}.station .dbMetrics strong{font-size:18px}.station .dbLayout{grid-template-columns:185px minmax(0,1fr)}}
+@media(max-width:650px){.station .dbLayout{grid-template-columns:minmax(0,1fr)}.station .dbExplorer{border-right:0;border-bottom:1px solid var(--db-line)}.station .dbBreakdown{grid-template-columns:repeat(2,minmax(0,1fr))}.station .dbMetrics{grid-template-columns:repeat(2,minmax(0,1fr))}.station .dbMetrics>div{padding:10px}.station .dbHeader h2{font-size:19px}}

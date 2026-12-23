@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-usage() { echo '用法：./ops.sh sync|publish|backup|restore|rotate|daily|compare|--help'; }
+usage() { echo '用法：./ops.sh sync|publish|backup|restore [备份标识]|rotate|daily|compare|--help'; }
 case "$#:${1-}" in
     1:--help) usage; exit 0 ;;
-    1:sync|1:publish|1:backup|1:restore|1:rotate|1:daily|1:compare) ;;
+    1:sync|1:publish|1:backup|1:restore|1:rotate|1:daily|1:compare|2:restore) ;;
     *) usage >&2; exit 2 ;;
 esac
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
@@ -81,7 +81,15 @@ backup() {
 
 restore() (
     local dir scratch actual expected
-    dir=$(readlink -e "$state/backups/latest") || { echo '请先执行 make backup' >&2; exit 1; }
+    if (( $# )); then
+        [[ $1 =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\.[A-Za-z0-9]{8}$ ]] ||
+            { echo '无效的备份标识' >&2; exit 2; }
+        dir="$state/backups/$1"
+    else
+        dir=$(readlink -e "$state/backups/latest") || { echo '请先执行 make backup' >&2; exit 1; }
+    fi
+    [[ -d $dir && ! -L $dir && $(realpath -- "$(dirname -- "$dir")") == "$(realpath -- "$state/backups")" ]] ||
+        { echo '找不到指定备份' >&2; exit 1; }
     (cd "$dir" && sha256sum -c dump.sha256)
     scratch="drill_${BASHPID}_$RANDOM"
     db createdb -U postgres "$scratch"
@@ -143,7 +151,7 @@ case "$1" in
     sync) sync_report ;;
     publish) publish_report ;;
     backup) backup ;;
-    restore) restore ;;
+    restore) restore "${@:2}" ;;
     rotate) rotate ;;
     daily)
         publish_report

@@ -1,17 +1,22 @@
 import argparse, csv, getpass, json, os, re, secrets, shutil, subprocess, sys
-import time, threading
+import time, threading, copy
+from automation import (BACKUP_ID, KEY_PATTERN, RecoverySupervisor, build_plan,
+                        recover_web, requested_actions, order_actions)
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+from urllib.parse import urlsplit, parse_qs
+from workflows import linear_graph, validate_graph, graph_steps, valid_name
+from database import read_overview, read_rows, backup_inventory
 
 ROOT = Path.cwd()
 FILES = {"": "index.html", "summary.csv": "summary.csv", "report.md": "report.md"}
 TASKS = {
     "check": ("巡检", ["./check.sh"], r"检查|巡检|健康|诊断|检测|check"),
-    "report": ("生成报告", ["./analyze.sh","--log","data/logs/access.log","--top","10","--out","out"], r"重新生成|生成报告|生成报表|更新报|刷新报|report"),
+    "report": ("生成报告", ["./analyze.sh","--log","data/logs/access.log","--top","10","--out","out"], r"重新生成|生成(?:运维|日志|统计)?报告|生成报表|更新报|刷新报|report"),
     "backup": ("全库备份", ["./ops.sh","backup"], r"备份|backup"),
-    "restore": ("临时库恢复演练", ["./ops.sh","restore"], r"恢复演练|还原演练|验证备份|restore"),
+    "restore": ("临时库恢复演练", ["./ops.sh","restore"], r"恢复演练|还原演练|验证备份|还原备份|恢复数据库备份|restore"),
     "sync": ("同步入库", ["./ops.sh","sync"], r"同步|入库|sync"),
     "rotate": ("七天归档", ["./ops.sh","rotate"], r"归档|轮转|rotate"),
     "deploy": ("部署", ["./deploy.sh"], r"部署|deploy"),
@@ -25,10 +30,13 @@ live={}
 last_cpu=None
 key=""
 steps=[]
+active_workflow = None
+pending_plans = {}
 
-def run(cmd,timeout=12):
+def run(cmd,timeout=12,input_text=None):
+    input_arg = {"stdin": subprocess.DEVNULL} if input_text is None else {"input": input_text}
     return subprocess.run(cmd,cwd=ROOT,capture_output=True,text=True,errors="replace",
-        timeout=timeout,stdin=subprocess.DEVNULL,
+        timeout=timeout, **input_arg,
         env={k:v for k,v in os.environ.items() if k!="DEEPSEEK_API_KEY"})
 
 def summary(file=None):
@@ -94,31 +102,126 @@ def monitor():
         live=data
         return data
 
-def record(title,status,detail=""):
-    steps.append({"title":title,"status":status,"detail":detail[:350]})
+def record(title, status, detail=""):
+    with guard:
+        steps.append({"title": title, "status": status, "detail": detail[:350]})
+        return len(steps) - 1
 
-def execute(action):
+
+def step_update(index, status, detail="", **extra):
+    with guard:
+        steps[index].update(status=status, detail=detail[:350], **extra)
+        if active_workflow and active_workflow["status"] == "running":
+            active_workflow["steps"] = copy.deepcopy(steps)
+            save()
+
+
+def execute(action, position=None, backup_id=None):
     global live
-    title,cmd,_=TASKS[action]
-    record(title,"running")
-    ok=False
-    detail=""
+    title, raw_command, _ = TASKS[action]
+    command = list(raw_command)
+    if action == "restore" and backup_id is not None:
+        if not BACKUP_ID.fullmatch(backup_id):
+            raise ValueError("备份标识无效")
+        command.append(backup_id)
+    index = record(title, "waiting") if position is None else position
+    started = time.monotonic()
+    step_update(index, "running", started=int(time.time()))
+    ok = False
+    detail = ""
+    extra = {}
     try:
-        proc=run(cmd,210)
-        ok=proc.returncode==0
-        if ok and action in ("restart","repair"):
-            ready=run(["docker","compose","up","-d","--no-build","--pull","never","--wait","--wait-timeout","55","web"],70)
-            ok=ready.returncode==0 and run(["./check.sh"]).returncode==0
-            if ok:detail="Web 健康检查和系统巡检通过"
-        elif ok and action in ("check","backup","restore","rotate","compare"):
-            detail=proc.stdout.strip().splitlines()[-1][:300] if proc.stdout.strip() else ""
-        if not ok:detail="检查 out/alert.log 或 docker compose ps"
-    except (OSError,subprocess.TimeoutExpired):
-        detail="超时或缺少依赖，请检查服务状态"
-    live.pop("time",None)
-    audit(title,"成功" if ok else "失败")
-    steps[-1]={"title":title,"status":"ok" if ok else "error","detail":detail}
+        proc = run(command, 210)
+        ok = proc.returncode == 0
+        if ok and action in ("restart", "repair"):
+            ready = run(["docker", "compose", "up", "-d", "--no-build", "--pull", "never",
+                         "--wait", "--wait-timeout", "55", "web"], 70)
+            ok = ready.returncode == 0 and run(["./check.sh"], 75).returncode == 0
+            if ok:
+                detail = "Web 健康检查和系统巡检通过"
+        elif ok and action == "backup":
+            # Pass the exact artifact to the following restore action, rather than reading latest.
+            found = re.search(r"全库备份\s+\.logops/backups/([^/\s]+)/full\.dump",
+                              proc.stdout)
+            if found and BACKUP_ID.fullmatch(found[1]):
+                extra["backup_id"] = found[1]
+                detail = "备份 " + found[1]
+            else:
+                ok = False
+                detail = "备份未返回有效的归档标识"
+        elif ok and action in ("check", "restore", "rotate", "compare", "deploy", "report"):
+            detail = proc.stdout.strip().splitlines()[-1][:300] if proc.stdout.strip() else "退出码 0"
+        elif ok:
+            detail = "退出码 0"
+        if not ok and not detail:
+            detail = "退出码 " + str(proc.returncode) + " · 检查 out/alert.log 或 docker compose ps"
+    except (OSError, subprocess.TimeoutExpired):
+        detail = "超时或缺少依赖，请检查服务状态"
+    with sample_lock:
+        live.pop("time", None)
+    step_update(index, "ok" if ok else "error", detail, ended=int(time.time()),
+                elapsed=round(time.monotonic() - started, 2), **extra)
+    audit(title, "成功" if ok else "失败")
     return ok
+
+
+def workflow_result(plan):
+    """Run a validated plan under the shared operations lock."""
+    global active_workflow
+    if "graph" not in plan:
+        plan = {**plan, **validate_graph(linear_graph(plan["actions"], TASKS), TASKS)}
+    actions = plan["actions"]
+    with guard:
+        steps[:] = graph_steps(plan, TASKS)
+        active_workflow = {
+            "id": secrets.token_hex(8), "source": plan["source"],
+            "started": int(time.time()), "ended": None, "status": "running",
+            "steps": copy.deepcopy(steps), "graph": copy.deepcopy(plan["graph"]),
+        }
+        state.setdefault("workflows", []).insert(0, active_workflow)
+        del state["workflows"][20:]
+        save()
+    backup_id = None
+    failed = False
+    try:
+        for index, action in enumerate(actions):
+            if failed:
+                step_update(index, "skipped", "前置任务失败，停止后续操作")
+                continue
+            try:
+                if action == "restore" and "backup" in actions and backup_id is None:
+                    step_update(index, "error", "本次备份没有可验证的归档标识")
+                    failed = True
+                else:
+                    ok = execute(action, position=index,
+                                 backup_id=backup_id if action == "restore" else None)
+                    failed = not ok
+                    if action == "backup" and ok:
+                        backup_id = steps[index].get("backup_id")
+            except Exception as exc:
+                step_update(index, "error", "任务异常（" + type(exc).__name__ + "）")
+                failed = True
+    finally:
+        with guard:
+            for step in steps:
+                if step["status"] in ("waiting", "running"):
+                    step.update(status="skipped", detail="任务中断")
+                    failed = True
+            active_workflow.update(
+                status="error" if failed else "ok", ended=int(time.time()),
+                steps=copy.deepcopy(steps))
+            save()
+            result = copy.deepcopy(active_workflow)
+        audit("任务编排", "失败" if failed else "成功")
+    completed = sum(step["status"] == "ok" for step in result["steps"])
+    return {
+        "message": ("已完成" if not failed else "任务已停止") +
+                   f" · {completed}/{len(actions)} 步成功",
+        "refresh": any(step["status"] == "ok" and step["action"] in ("report", "deploy")
+                       for step in result["steps"]),
+        "source": plan["source"], "workflow": result, "steps": result["steps"],
+    }
+
 
 def chat(secret,messages,tools=None):
     body={"model":"deepseek-flash","thinking":{"type":"disabled"},"max_tokens":600,"messages":messages}
@@ -129,44 +232,29 @@ def chat(secret,messages,tools=None):
         return json.load(r)["choices"][0]["message"]
 
 def ask(q):
-    if re.search(r"sk-[A-Za-z0-9_-]{10,}",q):return {"message":"请用密钥设置连接，不要在聊天框粘贴密钥。"}
-    data=summary()
-    allowed=[k for k,(_,_,pattern) in TASKS.items() if re.search(pattern,q,re.I)]
-    if re.search(r"不要|禁止|暂不|别|无需|不执行|不需要|取消|如何|怎么|能否|能不能|可不可以|为什么|原理|[?？]",q):
-        allowed=[]
-    done={}
+    if KEY_PATTERN.search(q):
+        return {"message": "请用密钥设置连接，不要在聊天框粘贴密钥。"}
+    workers = state.get("workers", {})
+    if requested_actions(q, TASKS, workers):
+        return workflow_result(build_plan(q, TASKS, key, chat, workers))
+
+    data = summary()
     if not key:
-        for action in allowed:
-            done[action]=execute(action)
-            if not done[action] and not(action=="check" and "repair" in allowed):break
-        if done:
-            return {"message":"任务已结束，请核对上方结果。" if not all(done.values()) else "已完成。","refresh":any(done.get(x) for x in ("report","deploy"))}
-        error=bool(re.search("5xx|错误|故障",q,re.I))
-        series=data["hourly_5xx"] if error else list(data["hourly_requests"].values())
-        return {"message":f"本机统计 · {'5xx' if error else '请求'}共 {sum(series):,} 次。峰值在 {series.index(max(series)):02}:00，共 {max(series):,} 次。"}
-    snapshot=monitor()
-    info={k:v for k,v in snapshot.items() if k!="logs"}
-    info["report"]=data
-    info["history"]=history()
-    messages=[{"role":"system","content":"你是 Logops 的中文运维助手。报告是离线输入，实时指标来自主机。根据数据给出简洁结论，不虚构原因。只在用户明确要求执行时调用工具。未收到成功结果不得声称执行过。禁止索要密钥。"},
-              {"role":"user","content":json.dumps({"question":q,"data":info},ensure_ascii=False)}]
-    for turn in range(4):
-        available=[k for k in allowed if k not in done] if turn<3 else []
-        tools=[{"type":"function","function":{"name":k,"description":TASKS[k][0],
-            "parameters":{"type":"object","properties":{},"additionalProperties":False}}} for k in available]
-        msg=chat(key,messages,tools)
-        calls=msg.get("tool_calls") or []
-        if not calls:
-            return {"message":msg.get("content") or "未返回文字。","refresh":any(done.get(x) for x in ("report","deploy"))}
-        messages.append({"role":"assistant","content":msg.get("content") or "","tool_calls":calls})
-        for c in calls:
-            action=c["function"]["name"]
-            result={"error":"未授权或已执行"}
-            if action in available and action not in done and json.loads(c["function"]["arguments"] or "{}")=={}:
-                done[action]=execute(action)
-                result={"success":done[action],"services":monitor()["services"]}
-            messages.append({"role":"tool","tool_call_id":c["id"],"content":json.dumps(result)})
-    return {"message":"已达到本轮任务上限，请核对执行记录。"}
+        error = bool(re.search("5xx|错误|故障", q, re.I))
+        series = data["hourly_5xx"] if error else list(data["hourly_requests"].values())
+        return {"message": f"本机统计 · {'5xx' if error else '请求'}共 {sum(series):,} 次。峰值在 {series.index(max(series)):02}:00，共 {max(series):,} 次。"}
+
+    snapshot = monitor()
+    info = {k: v for k, v in snapshot.items() if k != "logs"}
+    info["report"] = data
+    info["history"] = history()
+    messages = [
+        {"role": "system", "content": "你是 Logops 的中文运维助手。根据汇总做只读分析，区分离线报告和实时指标。不要虚构原因、索要密钥或声称执行过操作。"},
+        {"role": "user", "content": json.dumps({"question": q, "data": info}, ensure_ascii=False)},
+    ]
+    msg = chat(key, messages)
+    return {"message": msg.get("content") or "未返回文字。"}
+
 
 # Local-only incident station. Grants expire on restart and never enter the audit log.
 state_path=ROOT/".logops/station.json"
@@ -178,6 +266,18 @@ recent=[]
 limits={"5xx":10,"请求":100,"CPU":90,"内存":90,"磁盘":80}
 state={"limits":limits.copy(),"alerts":[],"audit":[]}
 if state_path.exists():state=json.loads(state_path.read_text(encoding="utf8"))
+state.setdefault("workflows", [])
+state.setdefault("recoveries", [])
+state.setdefault("flows", {})
+state.setdefault("workers", {})
+
+# An interrupted job is visible after restart. A new process never resumes it.
+for previous in state["workflows"]:
+    if previous.get("status") == "running":
+        previous.update(status="interrupted", ended=int(time.time()))
+        for step in previous["steps"]:
+            if step["status"] in ("waiting", "running"):
+                step.update(status="skipped", detail="运维台重启，需核对现状")
 
 def save():
     state_path.parent.mkdir(exist_ok=True,mode=0o700)
@@ -222,12 +322,151 @@ def observe(data,rows):
                 item.update(end=t,status="已恢复")
                 audit(k+" 恢复","正常","采样器")
 
+def recovery_probe():
+    """Read fresh state independently of the browser's cached sampler."""
+    data = {"services": {"web": "unknown", "db": "unknown"}, "memory": None, "disk": None}
+    ps = run(["docker", "compose", "ps", "-a", "--format", "json"])
+    if ps.returncode:
+        return data
+    raw = ps.stdout.strip()
+    try:
+        entries = json.loads(raw) if raw.startswith("[") else [json.loads(j) for j in raw.splitlines()]
+        for service in data["services"]:
+            matches = [item for item in entries if item.get("Service") == service]
+            if len(matches) == 1:
+                item = matches[0]
+                data["services"][service] = (item.get("Health") or "running") if item["State"] == "running" else item["State"]
+        mem = {line.split()[0]: int(line.split()[1]) for line in Path("/proc/meminfo").read_text().splitlines()}
+        data["memory"] = round(100 * (1 - mem["MemAvailable:"] / mem["MemTotal:"]), 1)
+        disk = shutil.disk_usage(ROOT)
+        data["disk"] = round(100 * disk.used / disk.total, 1)
+    except (OSError, ValueError, TypeError, KeyError, IndexError):
+        data["services"] = {"web": "unknown", "db": "unknown"}
+    return data
+
+
+def recovery_finished(result):
+    with guard:
+        state.setdefault("recoveries", []).insert(0, result)
+        del state["recoveries"][20:]
+        save()
+    with sample_lock:
+        live.pop("time", None)
+    audit("Web 自动恢复", result["detail"], "恢复执行器")
+
+
+recovery = RecoverySupervisor(
+    lock, lambda update: recover_web(run, recovery_probe, update), recovery_finished
+)
+
+
+def automation_view(role):
+    live_recovery = recovery.view()
+    observed = live
+    runtime = {
+        "web": observed.get("services", {}).get("web", "unknown"),
+        "db": observed.get("services", {}).get("db", "unknown"),
+        "sampled": observed.get("time", observed.get("until")),
+    }
+    with guard:
+        return {
+            "role": role, "ai": bool(key) and role == "管理员",
+            "runtime": runtime,
+            "catalog": [{"action": action, "title": values[0]} for action, values in TASKS.items()] if role != "访客" else [],
+            "workers": copy.deepcopy(state.get("workers", {})) if role != "访客" else {},
+            "flows": copy.deepcopy(state.get("flows", {})) if role != "访客" else {},
+            "recovery": live_recovery if role != "访客" else {
+                "enabled": live_recovery["enabled"], "reason": live_recovery["reason"]},
+            "recoveries": copy.deepcopy(state.get("recoveries", [])) if role != "访客" else [],
+            "workflows": copy.deepcopy(state.get("workflows", [])) if role != "访客" else [],
+        }
+
+
+def automation_action(payload, role, user):
+    if role != "管理员":
+        audit("拒绝自动化操作", "权限不足")
+        return {"error": "权限不足"}
+    action = payload.get("action")
+    if action == "recovery":
+        updated = recovery.configure(payload.get("enabled"))
+        audit("Web 自动恢复", "已开启" if updated["enabled"] else "已关闭")
+        return {"ok": True, "recovery": updated}
+    if action == "save-worker":
+        name = valid_name(payload.get("name"))
+        actions = payload.get("actions", [payload.get("worker_action")])
+        if (not isinstance(actions, list) or not 1 <= len(actions) <= len(TASKS)
+                or any(not isinstance(action, str) or action not in TASKS for action in actions)
+                or len(set(actions)) != len(actions)):
+            raise ValueError("请选择有效的 Worker 动作")
+        actions = order_actions(actions)
+        with guard:
+            workers = state.setdefault("workers", {})
+            if len(workers) >= 30 and name not in workers:
+                raise ValueError("Worker 数量达到上限")
+            workers[name] = {"actions": actions, "label": name}
+            if len(actions) == 1:
+                workers[name]["action"] = actions[0]
+            save()
+        audit("保存自定义 Worker", name)
+        return {"ok": True, "workers": copy.deepcopy(workers)}
+    if action == "save-flow":
+        name = valid_name(payload.get("name"))
+        graph = validate_graph(payload.get("graph"), TASKS)["graph"]
+        with guard:
+            flows = state.setdefault("flows", {})
+            if len(flows) >= 30 and name not in flows:
+                raise ValueError("工作流模板数量达到上限")
+            flows[name] = graph
+            save()
+        audit("保存工作流", name)
+        return {"ok": True, "graph": graph, "flows": copy.deepcopy(flows)}
+    if action not in ("preview", "graph-preview", "execute"):
+        raise ValueError("未知操作")
+    if not lock.acquire(False):
+        return {"error": "已有运维任务运行中"}
+    try:
+        now = time.monotonic()
+        for token in list(pending_plans):
+            if pending_plans[token]["expires"] <= now:
+                del pending_plans[token]
+        if action in ("preview", "graph-preview"):
+            if action == "preview":
+                q = payload.get("q")
+                if not isinstance(q, str) or not 0 < len(q) <= 360:
+                    raise ValueError("请输入任务内容")
+                plan = build_plan(q, TASKS, key, chat, state.get('workers', {}))
+                plan.update(validate_graph(linear_graph(plan["actions"], TASKS), TASKS))
+            else:
+                plan = {"source": "可视化编排", **validate_graph(payload.get("graph"), TASKS)}
+            token = secrets.token_urlsafe(24)
+            if len(pending_plans) >= 20:
+                del pending_plans[next(iter(pending_plans))]
+            pending_plans[token] = {
+                "owner": user, "expires": now + 300, "plan": plan,
+            }
+            return {"ok": True, "token": token, "source": plan["source"],
+                    "steps": graph_steps(plan, TASKS), "graph": plan["graph"]}
+        token = payload.get("token")
+        if not isinstance(token, str):
+            raise ValueError("计划标识无效")
+        entry = pending_plans.get(token)
+        if not entry or entry["owner"] != user:
+            return {"error": "计划已失效，请重新生成"}
+        del pending_plans[token]
+        return workflow_result(entry["plan"])
+    finally:
+        lock.release()
+
+
 def sampler():
     while True:
-        start=time.monotonic()
-        try:monitor()
-        except Exception as ex:print("采样异常",type(ex).__name__,file=sys.stderr)
-        time.sleep(max(0.5,5-(time.monotonic()-start)))
+        start = time.monotonic()
+        try:
+            recovery.consider(monitor())
+        except Exception as ex:
+            print("采样异常", type(ex).__name__, file=sys.stderr)
+        time.sleep(max(0.5, 5 - (time.monotonic() - start)))
+
 
 def identity(path):
     with guard:
@@ -276,6 +515,18 @@ def change(payload,role,user):
         else:raise ValueError()
         return {"ok":True}
 
+def database_query(sql, variables):
+    command = ["docker", "compose", "exec", "-T", "db", "psql", "-XqAt",
+               "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "logops"]
+    for name, value in variables.items():
+        command.extend(["-v", name + "=" + value])
+    result = run(command, 25, input_text=(
+        "BEGIN READ ONLY;\nSET LOCAL statement_timeout='12s';\n" + sql + "\nCOMMIT;\n"))
+    if result.returncode:
+        raise OSError("数据库查询失败，请确认服务处于 healthy")
+    return json.loads(result.stdout)
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args):pass
     def send(self,data,mime="application/json"):
@@ -293,7 +544,22 @@ class Handler(BaseHTTPRequestHandler):
         base,role,user=identity(self.path)
         if self.headers.get("Host")!=host or not role:
             return self.send_error(404)
-        name=self.path[len(base):]
+        parts = urlsplit(self.path[len(base):])
+        name = parts.path
+        if name in ("database", "database/rows"):
+            if role == "访客":
+                return self.send({"error": "数据库浏览仅限管理员与运维员"})
+            try:
+                if name == "database":
+                    return self.send({**read_overview(database_query), "backups": backup_inventory(ROOT)})
+                params = parse_qs(parts.query, keep_blank_values=True)
+                return self.send(read_rows(database_query, params.get("day", [""])[0],
+                                           params.get("metric", [""])[0],
+                                           params.get("page", ["1"])[0]))
+            except ValueError as err:
+                return self.send({"error": str(err)})
+            except (OSError, subprocess.TimeoutExpired):
+                return self.send({"error": "数据库暂时不可查询，请检查服务状态"})
         if name=="days":
             import datetime
             days={}
@@ -316,6 +582,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(days)
         if name=="count":return self.send({"count":sum(not a.get("end") for a in state["alerts"])})
         if name=="station":return self.send(station(role,user))
+        if name=="automation":return self.send(automation_view(role))
         if name=="progress" and role=="访客":return self.send([])
         if name=="metrics":return self.send({**monitor(),"ai":bool(key) and role=="管理员"})
         if name=="history":return self.send(history())
@@ -330,14 +597,22 @@ class Handler(BaseHTTPRequestHandler):
         base,role,user=identity(self.path)
         actor.name=user
         route=self.path[len(base):]
-        if (not role or route not in ("task","connect","station","diagnose") or self.headers.get("Host")!=host or
+        if (not role or route not in ("task","connect","station","diagnose","automation") or self.headers.get("Host")!=host or
                 self.headers.get("Origin")!="http://"+host or self.headers.get_content_type()!="application/json"):
             return self.send_error(403)
         try:
             size=int(self.headers.get("Content-Length","0"))
-            if not 0<size<=4096:raise ValueError()
+            if not 0<size<=(24576 if route=="automation" else 4096):raise ValueError()
             payload=json.loads(self.rfile.read(size))
+            if not isinstance(payload, dict):raise ValueError()
             if route=="station":return self.send(change(payload,role,user))
+            if route=="automation":
+                try:
+                    return self.send(automation_action(payload,role,user))
+                except ValueError as err:
+                    return self.send({"error": str(err)})
+                except Exception:
+                    return self.send({"error": "自动化操作失败，请检查任务记录"})
             if role=="访客" or (role!="管理员" and route!="task"):
                 audit("拒绝 "+route,"拒绝")
                 return self.send({"message":"权限不足"})
@@ -370,9 +645,9 @@ class Handler(BaseHTTPRequestHandler):
                 if q not in commands:
                     audit("未授权指令","拒绝")
                     return self.send({"message":"请使用运维快捷操作。"})
-                ok=execute(commands[q])
-                if ok and q=="备份并恢复演练":ok=execute("restore")
-                return self.send({"message":"已完成" if ok else "失败","steps":list(steps)})
+                actions=[commands[q]]
+                if q=="备份并恢复演练":actions.append("restore")
+                return self.send(workflow_result({"source":"本机快捷操作","actions":actions}))
             result=ask(q)
             self.send({**result,"steps":list(steps)})
         except HTTPError as err:

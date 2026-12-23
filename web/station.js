@@ -18,7 +18,8 @@ const demo=Array.from({length:96},(_,i)=>{
 });
 let frame=[],logFrame=[];
 let snapshot={role:'离线',alerts:[],limits:{'5xx':10},samples:[],logs:[]},days={},uploaded={},tab='',rows=[],left=0,right=0,focus=0,timer,drag=null,ready=false;
-const tracks=['故障回放','历史对比',...(local?['实时日志','告警','规则','审计','成员']:[])];
+let automationPanel=null;
+const tracks=['故障回放','历史对比',...(local?['实时日志','告警','自动化运维','数据库','规则','审计','成员']:[])];
 const add=(p,tag,cls,text)=>{const a=el(tag,cls,text);p.append(a);return a};
 const api=async (path,body)=>{
  const res=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'});
@@ -243,14 +244,22 @@ function admin(){
  }
 }
 function go(next){
- stop();drag=null;tab=next;note.textContent='';work.replaceChildren();
+ stop();automationPanel?.dispose();automationPanel=null;drag=null;tab=next;note.textContent='';work.replaceChildren();
  root.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-pressed',b.textContent===tab));
+ root.querySelector('nav button[aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});
  $s('.controls').hidden=!tracks.slice(0,3).includes(tab);
  picker.hidden=$s('.upload').hidden=liveMode();$s('.brief').hidden=tab==='历史对比';
  $s('.origin').textContent=liveMode()?'约 5 秒采样 · UTC':'';
- if(tab==='故障回放'||liveMode())initChart();else if(tab==='历史对比')compare();else admin();
+ if(tab==='故障回放'||liveMode())initChart();else if(tab==='历史对比')compare();else if(tab==='自动化运维')automationPanel=window.mountAutomation(work,api,fail);else if(tab==='数据库')automationPanel=window.mountDatabaseExplorer(work,api,fail);else admin();
 }
-for(const name of tracks)$s('nav').append(btn(name,()=>go(name)));
+async function selectStation(name){
+ if(local&&!ready&&['故障回放','历史对比'].includes(name)){
+  try{days=await api('days');options('all');ready=true}
+  catch(error){fail(error)}
+ }
+ go(name);
+}
+for(const name of tracks)$s('nav').append(btn(name,()=>selectStation(name)));
 picker.onchange=()=>go(tab);
 const file=$s('input[type=file]');
 $s('.upload').onclick=()=>file.click();
@@ -286,13 +295,13 @@ document.addEventListener('dragover',e=>{if(e.dataTransfer.types.includes('Files
 document.addEventListener('drop',async e=>{if(!e.dataTransfer.files.length)return;e.preventDefault();const f=e.dataTransfer.files[0];if(!root.open)await openStation('');loadFile(f)});
 window.openStation=async(q='')=>{
  if(!root.open)root.showModal();
- const name=tracks.find(t=>q.includes(t))||(/权限/.test(q)?'成员':/阈值/.test(q)?'规则':tracks[0]);
+ const name=tracks.find(t=>q.includes(t))||(/自动恢复|故障自愈|任务编排|工作流编辑/.test(q)?'自动化运维':/权限/.test(q)?'成员':/阈值/.test(q)?'规则':tracks[0]);
  try{
- if(local){await update();if(!ready){days=await api('days');options('all');ready=true}}
- go(tracks.includes(name)?name:tracks[0]);if(/导入|上传/.test(q))file.click();
+ if(local)await update();
+ await selectStation(tracks.includes(name)?name:tracks[0]);if(/导入|上传/.test(q))file.click();
  }catch(e){go('故障回放');fail(e)}
 };
-$s('.closeStation').onclick=()=>root.close();root.onclose=stop;
+$s('.closeStation').onclick=()=>root.close();root.onclose=()=>{stop();automationPanel?.dispose();automationPanel=null};
 window.addEventListener('resize',()=>{if(root.open&&$s('canvas'))paint()});
 if(local)setInterval(async()=>{
  if(document.hidden||drag!==null||timer)return;

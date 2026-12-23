@@ -78,10 +78,10 @@ function showSteps(reply,list=[]){
   block.replaceChildren();
   for(const step of list){
     const line=document.createElement('div');line.className=step.status;
-    line.innerHTML=icon(step.status==='ok'?'CircleCheck':step.status==='error'?'CircleAlert':'RefreshCw');
+    line.innerHTML=icon(step.status==='ok'?'CircleCheck':step.status==='error'?'CircleAlert':step.status==='skipped'?'X':step.status==='waiting'?'Timer':'RefreshCw');
     const desc=document.createElement('div');
     const title=document.createElement('strong');
-    title.textContent=step.title;
+    title.textContent=step.title+({waiting:' · 等待',skipped:' · 跳过'}[step.status]||'');
     desc.append(title);
     if(step.detail){
       const info=document.createElement('small');
@@ -198,7 +198,16 @@ if(local){
   };
   status();
 
-  for(const text of ['检查服务','恢复服务','重启网页','生成报告','备份并恢复演练','七天归档','镜像对比']){
+  const automationEntry=document.createElement('button');
+  automationEntry.textContent='自动化运维 ↗';
+  automationEntry.title='Web 自动恢复、任务编排与执行记录';
+  automationEntry.onclick=()=>window.openStation('自动化运维');
+  $('#tasks').append(automationEntry);
+  const databaseEntry=document.createElement('button');
+  databaseEntry.textContent='数据库浏览 ↗';
+  databaseEntry.onclick=()=>window.openStation('数据库');
+  $('#tasks').append(databaseEntry);
+  for(const text of ['检查服务','恢复服务','重启网页','重新生成报告','备份并恢复演练','七天归档','镜像对比']){
     const b=document.createElement('button');b.textContent=text;
     b.onclick=()=>{if(!field.disabled){openPanel(true);ask(text,true)}};$('#tasks').append(b);
   }

@@ -200,7 +200,7 @@ cat -- "$work/stats" "$work/top" "$work/errors" | ANALYZE_STAGE=$work awk -F '\t
 ' > "$work/report.md"
 
 web_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/web" && pwd)"
-cat "$web_dir/vendor/uPlot.min.css" "$web_dir/report.css" "$web_dir/studio.css" "$web_dir/assistant.css" "$web_dir/reports.css" "$web_dir/console.css" "$web_dir/station.css" > "$work/style"
+cat "$web_dir/vendor/uPlot.min.css" "$web_dir/report.css" "$web_dir/studio.css" "$web_dir/assistant.css" "$web_dir/reports.css" "$web_dir/console.css" "$web_dir/station.css" "$web_dir/automation.css" "$web_dir/workflow-editor.css" "$web_dir/database.css" > "$work/style"
 cat "$web_dir/vendor/anime.min.js" "$web_dir/vendor/uPlot.iife.min.js" "$web_dir/vendor/icons.js" \
     "$web_dir/vendor/papaparse.min.js" "$web_dir/vendor/markdown-it.min.js" "$web_dir/vendor/katex.min.js" \
     "$web_dir/report.js" "$web_dir/studio.js" "$web_dir/assistant.js" > "$work/app"
@@ -211,7 +211,7 @@ cat "$web_dir/vendor/anime.min.js" "$web_dir/vendor/uPlot.iife.min.js" "$web_dir
     printf 'const paperStyle=String.raw`'
     cat "$web_dir/paper.css"
     printf '`;\n'
-    cat "$web_dir/reports.js" "$web_dir/console.js" "$web_dir/station.js"
+    cat "$web_dir/reports.js" "$web_dir/console.js" "$web_dir/workflow-editor.js" "$web_dir/automation.js" "$web_dir/database.js" "$web_dir/station.js"
 } >> "$work/app"
 # 仅嵌入错误明细。Base64 防止日志中的标签或引号成为可执行 HTML。
 {

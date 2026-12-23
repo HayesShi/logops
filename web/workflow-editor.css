@@ -1,0 +1,67 @@
+.station .flowEditor{background:white;border:1px solid #cfd8e2;border-radius:4px;color:#1c2c3b;overflow:hidden;font-size:13px}
+.station .flowToolbar{display:flex;align-items:center;gap:9px;flex-wrap:wrap;padding:13px 16px;border-bottom:1px solid #d7dfe7;background:#f7f9fb}
+.station .flowToolbar h3{font-size:16px;margin-right:auto;white-space:nowrap}
+.station .flowToolbar input,.station .flowToolbar select{min-width:0;max-width:175px;padding:7px 9px;border:1px solid #b8c7d4;border-radius:3px}
+.station .flowToolbar button,.station .flowOutline,.station .flowPrimary{font-size:12px;padding:7px 11px;border-radius:3px;border:1px solid #abbac9;background:white;color:#244361}
+.station .flowToolbar .flowPrimary,.station .flowWorkerForm button{background:#245da5;color:white;border-color:#245da5}
+.station .flowToolbar .flowBack{display:flex;align-items:center;gap:5px;border:none;color:#26598d;padding-left:0;background:none}
+.station .flowToolbar .flowBack svg{width:15px;height:15px}
+.station .flowNotice{padding:7px 16px;border-bottom:1px solid #d7dfe7;min-height:32px;font-size:12px;color:#395a7a;background:#f5f8fc;overflow-wrap:anywhere}
+.station .flowLayout{display:grid;grid-template-columns:190px minmax(0,1fr) 220px;min-height:530px}
+.station .flowPalette,.station .flowInspector{min-width:0;border:0;padding:14px;background:#fafbfc}
+.station .flowPalette{border-right:1px solid #d7dfe7}
+.station .flowInspector{border-left:1px solid #d7dfe7}
+.station .flowPalette h4,.station .flowInspector h4{font-size:14px;margin:0 0 13px}
+.station .flowPalette h5{font-size:11px;text-transform:none;color:#667c90;margin:13px 0 7px;font-weight:600}
+.station .flowSearch,.station .flowWorkerForm input,.station .flowWorkerForm select,.station .flowProperty input{width:100%;border:1px solid #becbd6;border-radius:3px;padding:6px 8px;min-width:0;font:inherit;background:white}
+.station .flowPaletteList{margin-top:11px}
+.station button.flowPaletteItem{width:100%;display:flex;align-items:center;gap:8px;text-align:left;margin:0 0 5px;padding:7px 8px;border:1px solid #cbd6df;border-left:3px solid #436f9c;border-radius:3px;background:white;cursor:grab;font-size:12px;min-height:34px}
+.station button.flowPaletteItem svg{flex-shrink:0;width:15px;height:15px;color:#365e88}
+.station button.flowPaletteItem span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.station button.flowPaletteItem.used{opacity:.55}
+.station button.flowPaletteItem:hover{background:#edf4fc;border-color:#87a6c6}
+.station .flowCreate{margin-top:14px;padding-top:10px;border-top:1px solid #d9e0e7}
+.station .flowCreate summary{font-size:12px;cursor:pointer;color:#2b5b8a;font-weight:650}
+.station .flowWorkerForm{display:grid;gap:8px;margin-top:9px}
+.station .flowWorkerForm button{font-size:12px;padding:6px 9px}
+.station .flowField{position:relative;min-width:0;background:#f7f9fc}
+.station .flowFieldHead{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid #d7dfe7;background:#fff;padding:9px 12px;font-size:12px;font-weight:600;color:#40576e}
+.station .flowHint{font-size:11px;font-weight:400;color:#5e7388;white-space:nowrap}
+.station .flowScroll{overflow:auto;height:clamp(440px,59vh,640px);max-height:75vh;position:relative;background:#fbfcfd}
+.station .flowWorld{position:relative;min-width:800px;min-height:440px;background-image:radial-gradient(#bfcddd 0.9px,transparent 0.9px);background-size:16px 16px}
+.station .flowWires,.station .flowNodes{position:absolute;left:0;top:0;width:100%;height:100%}
+.station .flowWires{overflow:visible;pointer-events:none;z-index:1}
+.station .flowWires .flowWire{fill:none;stroke:#54789c;stroke-width:2;pointer-events:none}
+.station .flowWires .flowWire.selected{stroke:#245da5;stroke-width:3.3}
+.station .flowWires .flowWire.preview{stroke:#245da5;stroke-dasharray:6 3}
+.station .flowWires .flowWireHit{fill:none;stroke:transparent;stroke-width:14;pointer-events:stroke;cursor:pointer}
+.station .flowWires .flowWireTip{fill:#54789c;pointer-events:none}
+.station .flowNodes{pointer-events:none;z-index:2}
+.station .flowNode{position:absolute;display:flex;align-items:center;gap:10px;width:166px;height:60px;padding:9px 10px;pointer-events:auto;touch-action:none;border:1px solid #a9bbcb;border-left:4px solid #406e9d;border-radius:4px;background:#fff;box-shadow:0 1px 4px #233a5322;cursor:grab;user-select:none}
+.station .flowNode.selected{outline:2px solid #245da5;outline-offset:0;background:#f5f9ff}
+.station .flowNode:active{cursor:grabbing}
+.station .flowNodeIcon{width:26px;height:26px;flex-shrink:0;display:grid;place-items:center;border-radius:3px;background:#e8eef5;color:#355c85}
+.station .flowNodeIcon svg{width:16px;height:16px}
+.station .flowNodeLabel{min-width:0;display:grid;gap:3px}
+.station .flowNodeLabel strong{font-size:12px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;color:#20374e}
+.station .flowNodeLabel small{font-size:10px;color:#647b91;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.station button.flowPort{position:absolute;top:23px;width:13px;height:13px;min-width:13px;padding:0;border-radius:50%;border:2px solid #557b9f;background:#f7fbff;cursor:crosshair;z-index:3}
+.station button.flowPort.in{left:-9px}.station button.flowPort.out{right:-8px;background:#557b9f}
+.station button.flowPort:hover,.station button.flowPort:focus-visible{background:#245da5;border-color:#163f74;outline:3px solid #5482b73f}
+.station .flowEmpty{position:absolute;left:30px;top:32px;font-size:14px;color:#678097;pointer-events:none}
+.station .flowProperty label{display:block;font-size:12px;color:#52687c;font-weight:600}
+.station .flowProperty input{display:block;margin:5px 0 12px;font-weight:400}
+.station .flowPropertyLabel{font-size:11px;color:#61778b;margin:14px 0 5px;font-weight:600}
+.station .flowProperty strong{display:block;font-size:13px;color:#1e3a55}
+.station .flowMuted{font-size:12px;color:#68798b}
+.station .flowDependency{display:flex;align-items:center;justify-content:space-between;gap:6px;border-bottom:1px solid #e3e9ee;padding:7px 0;font-size:12px;overflow-wrap:anywhere}
+.station .flowRemoveEdge{padding:1px 7px;line-height:1.3}
+.station .flowDelete{display:block;margin-top:20px;font-size:12px;color:#a73531;border-color:#d8b6b5;padding:7px 10px}
+.station .flowDelete:hover{background:#fff1f0}
+@media(max-width:1080px){.station .flowLayout{grid-template-columns:165px minmax(0,1fr) 190px}.station .flowHint{display:none}}
+@media(max-width:760px){.station .flowLayout{grid-template-columns:145px minmax(0,1fr)}.station .flowInspector{grid-column:1/-1;border-top:1px solid #d7dfe7;border-left:0}.station .flowToolbar h3{margin-right:0}.station .flowToolbar input,.station .flowToolbar select{max-width:130px}}
+@media(max-width:450px){.station .flowLayout{grid-template-columns:1fr}.station .flowPalette{border-right:0;border-bottom:1px solid #d7dfe7}.station .flowPaletteList{display:flex;gap:5px;overflow:auto}.station .flowPaletteList h5{display:none}.station button.flowPaletteItem{flex:none;width:110px}.station .flowInspector{grid-column:1}}
+
+
+.station .flowEditor.busy .flowPalette,.station .flowEditor.busy .flowWorld,.station .flowEditor.busy .flowProperty{pointer-events:none;opacity:.75}
+.station .flowWorkerCount{font:10px Consolas,monospace;color:#627d99;margin-left:auto;white-space:nowrap}

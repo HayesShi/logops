@@ -42,7 +42,8 @@ cd logops
 
 - 八个 Bash 脚本负责初始化、样例日志、分析、部署、巡检、归档恢复、自动核验和定时调度。
 - `conf/` 包含 Nginx 配置和 cron 模板。`compose.yml` 定义服务、端口和只读挂载。
-- `web/` 单独保存 HTML 渲染和样式。生成的 HTML 自带样式，断网也能打开。
+- `web/` 模块化保存报告、智能助手、事件中心与自动化运维界面。生成的 HTML 自带资源，断网也能打开。
+- `assistant.py` 提供本机运维 API 与角色权限，`automation.py` 负责任务依赖与故障恢复。Shell 动作仍由现有脚本执行。workflows.py 负责工作流图校验，database.py 提供只读数据库查询。
 - `data/logs/` 保存输入，`out/` 保存生成结果。设计与验收过程见[设计报告](docs/设计报告.md)。
 
 ## 日常核验
@@ -70,6 +71,8 @@ cd logops
 `./ops.sh sync` 把当前 CSV 写入数据库，同日重跑在事务内替换当天快照。`make backup` 将 logops 全库保存到 `.logops/backups/`。`make restore` 先检查备份文件，再还原到独立临时库，比对排序后的全部业务数据，最后删除临时库。原库持续可用。备份单独保留，不随日报删除。
 
 ## 验收演示
+
+现场按[八分钟演示顺序](docs/现场演示.md)操作，先完成课程六项验收，再展示自动化运维。
 
 1. 克隆仓库，运行 `git log --oneline`，查看提交记录。
 2. 连续执行两次 `./init.sh`，确认第二次跳过已有配置和日志。
@@ -107,6 +110,18 @@ awk '$9 ~ /^5[0-9][0-9]$/ {n++} END {print n+0}' data/logs/access.log
 
 在已部署的仓库运行 `python3 assistant.py` 启动本机助手后才有「运维」入口。实时负载来自 Linux 主机，主看板来自本次分析的文件。历史快照按日期归档，有几天就显示几天。操作方法见交付目录的离线运行说明。
 
+## 自动化运维
+
+部署后执行 `python3 assistant.py`，用打印的管理员地址打开运维台，选择「运维 → 自动化运维」。
+
+- **Web 自动恢复**：管理员手工开启。连续两次采样确认既有 Web 容器退出或不健康、数据库健康且主机资源满足条件后，尝试启动或重启 Web，等待健康并重新执行 `check.sh`。每次连续故障只尝试一次，跨故障有 60 秒冷却；恢复失败需人工处理。恢复开关随进程重启关闭，不自动启动数据库、不创建或删除卷。
+- **任务编排**：支持检查、报表、同步、备份、恢复演练、归档等既有动作。连接 DeepSeek 时仅将任务文本与本次授权动作发给模型，模型建议经过本机依赖检查；断网时按本机顺序规划。页面先显示计划，确认后执行。失败则跳过剩余步骤，同一次备份和恢复按具体备份标识关联。
+- **可视工作流**：生成计划后点击「编辑工作流」，自由拖动节点，从 Worker 库添加动作，通过输入、输出端建立依赖。可以保存自定义 Worker（一个或多个已有动作的组合）与工作流模板。校验流程时补齐必要的工程依赖，拒绝环路和超出动作库的操作；应用后在运维页确认执行。
+- **数据库浏览**：事件中心的「数据库」显示 PostgreSQL 版本、库和表的大小、历史批次、字段结构、按日期与指标分页查询及备份恢复记录。管理员和运维员可用，查询为只读事务。
+- **执行证据**：统一显示等待、执行中、成功、失败和跳过；近期任务记录保存在 `.logops/station.json`。普通访客不能执行操作，自动恢复与任务执行共享运维锁。
+
+独立测试执行 python3 tests/automation_check.py 与 python3 tests/visual_workflow_check.py，覆盖动作边界、图依赖、归档标识、故障确认、恢复失败分支、数据库只读查询和参数校验。
+
 ## 事件中心
 
 在概览点「事件中心」，选择具体日志日期或「模拟演练」。按住图表拖动框选，单击定位，播放键按采样点推进。蓝柱为请求数，橙柱为 5xx 率。跨日合并仅用于观察时段分布，故障次序应以单日记录为准。选择「定位该时段 5xx」查看内置报表的原始明细。复盘可导出为 Markdown。
@@ -119,6 +134,7 @@ awk '$9 ~ /^5[0-9][0-9]$/ {n++} END {print n+0}' data/logs/access.log
 ## 实现参考
 
 - 报告采用总览、小时分布、URL 和状态码的阅读顺序，参考 [GoAccess](https://github.com/allinurl/goaccess)。
+- 自动化运维的节点流程、节点回执和服务状态组织参考 [Argo Workflows](https://github.com/argoproj/argo-workflows)、[Rundeck](https://docs.rundeck.com/docs/manual/07-executions.html) 与 [Grafana Alerting](https://grafana.com/docs/grafana/latest/alerting/monitor-status/view-alert-state/)。节点库与连线交互参考 [Node-RED 编辑器](https://nodered.org/docs/user-guide/editor/)；数据库浏览参考 [pgAdmin](https://www.pgadmin.org/docs/pgadmin4/latest/editgrid.html)。图标使用本地 Lucide 资源。
 - Compose 配置与运行文档的组织参考 [Docker Awesome Compose](https://github.com/docker/awesome-compose)。镜像使用 [NGINX Unprivileged](https://github.com/nginx/docker-nginx-unprivileged)。
 
 ## 公文报告

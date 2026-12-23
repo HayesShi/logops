@@ -1,0 +1,254 @@
+{
+  "runtime": {
+    "web": "healthy",
+    "db": "healthy",
+    "sampled": 1798049289
+  },
+  "recoveries": [
+    {
+      "id": "c1d470cbad7c3ad5",
+      "started": 1798049242,
+      "ended": 1798049264,
+      "observed": "exited",
+      "status": "ok",
+      "detail": "服务恢复且业务巡检通过",
+      "steps": [
+        {
+          "title": "核对故障",
+          "status": "ok",
+          "detail": "Web exited · 数据库 healthy · 磁盘 0.2% · 内存 5.7%",
+          "started": 1798049242,
+          "ended": 1798049244,
+          "elapsed": 2.33
+        },
+        {
+          "title": "恢复 Web",
+          "status": "ok",
+          "detail": "Docker 命令执行成功",
+          "started": 1798049244,
+          "ended": 1798049247,
+          "elapsed": 2.4
+        },
+        {
+          "title": "等待健康",
+          "status": "ok",
+          "detail": "Web 与数据库均 healthy",
+          "started": 1798049247,
+          "ended": 1798049253,
+          "elapsed": 5.96
+        },
+        {
+          "title": "业务巡检",
+          "status": "ok",
+          "detail": "check.sh exit 0 · 业务巡检通过",
+          "started": 1798049253,
+          "ended": 1798049264,
+          "elapsed": 10.84
+        }
+      ]
+    }
+  ],
+  "workflows": [
+    {
+      "id": "e63548751ab72047",
+      "source": "可视化编排",
+      "started": 1798049264,
+      "ended": 1798049292,
+      "status": "ok",
+      "steps": [
+        {
+          "node_id": "n1",
+          "action": "check",
+          "title": "巡检",
+          "status": "ok",
+          "detail": "巡检通过：磁盘 1%，内存 5.8%，数据库正常，Web 运行于 127.0.0.1:28640。",
+          "started": 1798049264,
+          "ended": 1798049276,
+          "elapsed": 12.2
+        },
+        {
+          "node_id": "n2",
+          "action": "backup",
+          "title": "创建验证备份",
+          "status": "ok",
+          "detail": "备份 2026-12-24.ESPkycvV",
+          "started": 1798049276,
+          "ended": 1798049282,
+          "elapsed": 6.25,
+          "backup_id": "2026-12-24.ESPkycvV"
+        },
+        {
+          "node_id": "n3",
+          "action": "restore",
+          "title": "临时库恢复演练",
+          "status": "ok",
+          "detail": "2026-12-24T02:08:09+08:00 2026-12-24.ESPkycvV rows=25061 sha256=1ec537da70c838a2ab775a7364a382e4fc810a06721f6b60277a39ba1842d5b8 PASS",
+          "started": 1798049282,
+          "ended": 1798049292,
+          "elapsed": 10.21
+        }
+      ],
+      "graph": {
+        "nodes": [
+          {
+            "id": "n1",
+            "action": "check",
+            "label": "巡检",
+            "x": 45,
+            "y": 50
+          },
+          {
+            "id": "n2",
+            "action": "backup",
+            "label": "创建验证备份",
+            "x": 275,
+            "y": 50
+          },
+          {
+            "id": "n3",
+            "action": "restore",
+            "label": "临时库恢复演练",
+            "x": 435,
+            "y": 50
+          }
+        ],
+        "edges": [
+          {
+            "from": "n1",
+            "to": "n2"
+          },
+          {
+            "from": "n2",
+            "to": "n3"
+          }
+        ]
+      }
+    }
+  ],
+  "database_view": {
+    "database": "logops",
+    "version": "16.16",
+    "database_bytes": 10787863,
+    "table_bytes": 2973696,
+    "total_rows": 25061,
+    "latest_day": "2026-12-24",
+    "days": [
+      {
+        "day": "2026-12-24",
+        "rows": 25061
+      }
+    ],
+    "metrics": [
+      {
+        "metric": "error_5xx",
+        "rows": 24999
+      },
+      {
+        "metric": "hourly_4xx",
+        "rows": 24
+      },
+      {
+        "metric": "hourly_requests",
+        "rows": 24
+      },
+      {
+        "metric": "invalid_lines",
+        "rows": 1
+      },
+      {
+        "metric": "status_code",
+        "rows": 6
+      },
+      {
+        "metric": "top_url",
+        "rows": 5
+      },
+      {
+        "metric": "total_requests",
+        "rows": 1
+      },
+      {
+        "metric": "unique_ips",
+        "rows": 1
+      }
+    ],
+    "columns": [
+      {
+        "ordinal_position": 1,
+        "column_name": "day",
+        "data_type": "date",
+        "is_nullable": "NO"
+      },
+      {
+        "ordinal_position": 2,
+        "column_name": "metric",
+        "data_type": "text",
+        "is_nullable": "YES"
+      },
+      {
+        "ordinal_position": 3,
+        "column_name": "key",
+        "data_type": "text",
+        "is_nullable": "YES"
+      },
+      {
+        "ordinal_position": 4,
+        "column_name": "n",
+        "data_type": "bigint",
+        "is_nullable": "YES"
+      },
+      {
+        "ordinal_position": 5,
+        "column_name": "ip",
+        "data_type": "text",
+        "is_nullable": "YES"
+      },
+      {
+        "ordinal_position": 6,
+        "column_name": "method",
+        "data_type": "text",
+        "is_nullable": "YES"
+      },
+      {
+        "ordinal_position": 7,
+        "column_name": "url",
+        "data_type": "text",
+        "is_nullable": "YES"
+      },
+      {
+        "ordinal_position": 8,
+        "column_name": "status",
+        "data_type": "text",
+        "is_nullable": "YES"
+      }
+    ],
+    "backups": [
+      {
+        "id": "2026-12-24.ESPkycvV",
+        "bytes": 90693,
+        "restored_at": "2026-12-24T02:08:09+08:00",
+        "rows": 25061,
+        "result": "PASS"
+      }
+    ]
+  },
+  "database_rows": {
+    "total": 1,
+    "rows": [
+      {
+        "day": "2026-12-24",
+        "metric": "total_requests",
+        "key": "all",
+        "n": 100000,
+        "ip": "",
+        "method": "",
+        "url": "",
+        "status": ""
+      }
+    ],
+    "page": 1,
+    "page_size": 25,
+    "day": "2026-12-24",
+    "metric": "total_requests"
+  }
+}
