@@ -1,3 +1,18 @@
+function requestedScope(text){
+  if(/只读|只查|只看|不做改动|别改东西|别执行|不要执行|只.{0,3}计划|先不执行/.test(text))return [];
+  const reasons=[];
+  const backup=/备个份|备份一下|(?:做|创建|新建|生成|进行|帮我|给我|先|再|自动|全库|^)(?:一次|一个|一份|全库)?备份(?!记录|列表|清单|在不在|是否)|(?:留|存|保存|拷贝|复制)(?:下|好|上)?一份|新存一份/.test(text);
+  if(backup&&!/(别|勿|禁止|不必|不准|不要|不用|无需|不想|不需要).{0,6}(备份|存|留|建|拷)/.test(text)){
+    reasons.push('backup');
+    if(/没有.{0,8}(才|再|就)|仅在没有|找不到.{0,6}(再|就)/.test(text))reasons.push('missing');
+  }
+  if(/恢复演练|验证备份|临时库验证|试.{0,8}(恢复|还原|找回)|验证.{0,8}(恢复|还原|找回)|试着找回/.test(text)
+     &&!/(别|不要|不用|禁止|无需).{0,6}(恢复|还原|验证|演练|找回)/.test(text))reasons.push('restore');
+  if(/(?:刷新|重建|更新|重新生成|生成)(?:访问|日志|统计)?报[表告]/.test(text)
+     &&!/(别|不要|无需|禁止|不用).{0,6}(刷新|重建|更新|生成)/.test(text))reasons.push('report');
+  return reasons;
+}
+
 const timedDemoGoal='先实测报表能否打开，再查数据库实际行数和近期告警。如果报表打不开，继续查看服务和机器负载。最后告诉我检查结果。';
 function readDelayNumber(raw){
   if(/^\d+$/.test(raw))return Number(raw);
@@ -248,7 +263,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
   }
   const composer=add(form,'div','automationComposer');
   const question=add(composer,'textarea');
-  const placeholder='说说你想解决什么，例如「哪个页面出错最多？再看看它几点最严重」';
+  const placeholder='想让系统做什么？例如，10 秒后检查网页，打不开就帮我查原因。';
   question.placeholder=placeholder;
   question.maxLength=360; question.rows=2;question.disabled=true;
   question.value=initialRequest;
@@ -398,6 +413,10 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     label.append(document.createTextNode(name));
   }
   scopes.backup.onchange=()=>{scopes.missing.checked=false;updateControls()};
+  function taskScopes(text){
+    if(!manualPanel.open)return requestedScope(text);
+    return Object.keys(scopes).filter(k=>scopes[k].checked);
+  }
   function resetScope(){for(const input of Object.values(scopes))input.checked=false}
   const summaryBox=add(workflowLane,'div','automationReview');
   summaryBox.hidden=true;
@@ -433,6 +452,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     summaryBox.hidden=!job?.adaptive;
     if(summaryBox.hidden)return;
     const active=job.status==='running';
+    if(!active&&job.status==='blocked'&&!job.steps.length)manualPanel.open=false;
     const audit=goalAudit(job);
     summaryHead.textContent=originalGoal(job.goal);
     sourceProof.hidden=!audit.note;
@@ -506,6 +526,17 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
   const thead=add(table,'thead'), tr=add(thead,'tr');
   for(const label of ['任务','开始时间','耗时','步骤','结果',''])add(tr,'th','',label);
   const historyRows=add(table,'tbody');
+  const manualPanel=add(form,'details','manualPanel');
+  add(manualPanel,'summary','','手动编排');
+  manualPanel.append(tools,timingBar,permissions,editorButton);
+  const manualActions=add(manualPanel,'div','automationActions');
+  manualActions.append(previewButton);
+  const archivePanel=add(workspace,'details','manualPanel historyDrawer');
+  add(archivePanel,'summary','','执行历史');
+  archivePanel.append(history);
+  const more=add(board,'details','manualPanel nodeDrawer');
+  add(more,'summary','','节点详情');
+  more.append(inspector);
   const editorHost=add(workspace,'div','automationEditorHost');editorHost.hidden=true;
 
   function closeEditor(){
@@ -565,12 +596,13 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     draft.hidden=false;
     question.value='';
     question.placeholder=placeholder;
-    revising=false;
+    revising=false;manualPanel.open=true;
   }
 
   question.oninput=()=>{
     readTiming();
     resetScope();
+    for(const key of requestedScope(question.value))scopes[key].checked=true;
     taskNotice.textContent='';
     updateControls();
   };
@@ -585,7 +617,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
       taskNotice.textContent='请补充到点要做的事，或点击「定时演示」。';return;
     }
     const parent=revising?preview.token:undefined;
-    const automatic=event.submitter===autoButton;
+    const automatic=event.submitter===autoButton||(!event.submitter&&snapshot.ai&&!revising);
     if(follow&&!automatic)return;
     if(automatic && (autoButton.hidden||autoButton.disabled||parent))return;
     if(delay&&snapshot.ai&&!parent){
@@ -596,13 +628,13 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
         hiddenRun=snapshot.workflows[0]?.id;
         renderGraphs(true);return;
       }
-      const allow=suggested?[]:Object.keys(scopes).filter(k=>scopes[k].checked);
+      const allow=suggested?[]:taskScopes(request);
       await reserve({action:'goal',q:goalWithSources(request),allow,follow},delay,request);
       return;
     }
     if(automatic){
       busy=true;
-      const allow=Object.keys(scopes).filter(k=>scopes[k].checked);
+      const allow=taskScopes(request);
       taskNotice.textContent='正在提交目标…';
       updateControls();
       try{
@@ -611,7 +643,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
         hiddenRun=snapshot.workflows[0]?.id===result.id?null:snapshot.workflows[0]?.id;
         selectedRun=null;selectedStep={lane:'workflow',index:0};
         preview=null;draft.hidden=true;requests=[];needsReview=false;
-        question.value='';taskNotice.textContent='';resetScope();clearFollow();
+        question.value='';taskNotice.textContent='';resetScope();clearFollow();readTiming();
         await refresh();
       }catch(error){taskNotice.textContent=error.message}
       finally{busy=false;updateControls()}
@@ -723,7 +755,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     }
     for(const [i,step] of steps.entries()) {
       const item=btn('',()=>{
-        selectedStep={lane,index:i};
+        selectedStep={lane,index:i};more.open=true;
         renderGraphs(true);
       },'automationNode '+step.status);
       item.setAttribute('aria-label',step.title+' '+(names[step.status]||step.status));
@@ -872,8 +904,24 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     const timed=timingMode.value!=='now';
     timingMode.disabled=delayBox.disabled=clockBox.disabled=working;
     timingBar.hidden=waiting();
+    autoHint.hidden=true;
+    workspace.classList.toggle('simpleGoals',snapshot.ai);
+    if(!snapshot.ai||preview)manualPanel.open=true;
+    manualPanel.hidden=waiting();
+    graphHeader.hidden=snapshot.ai&&!selectedRun;
+    const flow=graphData().workflow;
+    const hasSteps=Boolean(preview?.steps?.length||flow?.steps?.length);
+    more.hidden=!hasSteps;
+    taskTimeline.hidden=!hasSteps;
+    workflowHead.hidden=!preview&&!flow;
+    if(snapshot.ai&&!preview&&!selectedRun&&question.value.trim()){
+      summaryBox.hidden=true;workflowHead.hidden=true;taskTimeline.hidden=true;more.hidden=true;
+    }
+    if(!snapshot.ai&&suggested)timedTask.hidden=false;
     if(suggested&&timed)timedTask.textContent=snapshot.ai?'演示任务 · '+timedGoal:'离线演示 · 到点后执行项目巡检。';
-    autoButton.textContent=timed?'确认定时':'AI 自动执行';
+    autoButton.textContent='开始';
+    if(snapshot.ai&&!manualPanel.open&&!timingIssue)timedTask.hidden=true;
+    if(snapshot.ai&&timingIssue&&!manualPanel.open){timedTask.hidden=false;timedTask.textContent=timingIssue;}
     launchButton.textContent=timed?'确认定时':'执行计划';
     if(!timed)launchButton.insertAdjacentHTML('afterbegin',icon('Play'));
     const otherJob=snapshot.workflows[0]?.status==='running'||snapshot.recovery.current?.status==='running';
@@ -889,7 +937,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     editMode.setAttribute('aria-pressed',String(revising));
     presets.hidden=revising;
     previewButton.textContent=revising?'更新计划':timed&&snapshot.ai?'查看安排':'生成计划';
-    autoHint.hidden=autoButton.hidden=!snapshot.ai||revising||readonly;
+    autoButton.hidden=!snapshot.ai||revising||readonly;
     permissions.hidden=autoButton.hidden||suggested&&timed;
     scopes.missing.parentElement.hidden=!scopes.backup.checked;
     for(const input of Object.values(scopes))input.disabled=working;
@@ -924,7 +972,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
       const firstLoad=!snapshot;
       snapshot=value;
       syncSchedule(value);
-      if(firstLoad && initialRequest)hiddenRun=value.workflows[0]?.id;
+      if(firstLoad&&(initialRequest||value.ai)&&!value.schedule?.run)hiddenRun=value.workflows[0]?.id;
       provider.textContent=value.ai?'DeepSeek 已连接':'规则规划 · AI 未连接';
       connectAI.hidden=value.ai||!canPlan();
       sampled.textContent=value.runtime?.sampled?'采样 '+new Date(value.runtime.sampled*1000).toLocaleTimeString('zh-CN',{hour12:false}):'等待采样';

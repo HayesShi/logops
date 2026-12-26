@@ -209,3 +209,20 @@
 .station .timedTask strong{font-size:16px;font-variant-numeric:tabular-nums;color:#174f91}
 .station .timedTask span{flex:1 1 260px;overflow-wrap:anywhere}
 .station .timedTask button{border:1px solid #99b2ce;background:white;border-radius:4px;padding:7px 12px;color:#204f85}
+.station .automationGrid{display:block}
+.station .manualPanel{padding:10px 0 0;font-size:13px}
+.station .manualPanel summary{width:fit-content;cursor:pointer;color:#405876;font-weight:500;padding:5px 0}
+.station .manualPanel[open] summary{margin-bottom:9px}
+.station .manualPanel .automationActions{justify-content:flex-start;margin-top:10px}
+.station .nodeDrawer{padding:0 18px 12px}
+.station .nodeDrawer .automationInspectorHeader,.station .historyDrawer .automationHistoryHeader h3{display:none}
+.station .simpleGoals .automationRuntime,.station .simpleGoals .automationSample{display:none}
+.station .simpleGoals .automationGraph{padding:4px}
+.station .simpleGoals .automationForm textarea{min-height:76px;font-size:15px;padding:13px 14px}
+.station .simpleGoals .automationComposer .automationPrimary{padding:12px 26px;font-size:15px;border-radius:5px}
+.station .simpleGoals .automationForm{margin-bottom:0}
+.station .simpleGoals .automationReview{margin:14px 0}
+.station .simpleGoals .automationLaneHead{margin:0 0 12px}
+.station .simpleGoals .automationTaskNotice:empty{display:none}
+.station .simpleGoals .automationLaneName b{display:none}
+.station .simpleGoals .automationTitle h2{font-size:20px}
