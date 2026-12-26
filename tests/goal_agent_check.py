@@ -9,6 +9,10 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import assistant as app
+import socketserver
+# The connection prompt can also be tested on Windows, without starting a Unix socket.
+with patch.object(socketserver, "UnixStreamServer", getattr(socketserver, "UnixStreamServer", object), create=True):
+    import classroom
 from goal_agent import decision, query
 
 ROLE = app.DEMO_ROLE
@@ -20,6 +24,26 @@ def call(name, **args):
 
 
 class GoalTests(unittest.TestCase):
+    def test_online_waits_for_key_and_validates(self):
+        sample = "sk-" + "x" * 18
+        with patch.dict(classroom.os.environ, {"DEEPSEEK_API_KEY": ""}), \
+                patch("builtins.print") as output, \
+                patch.object(classroom.getpass, "getpass", side_effect=["", " ", "invalid", sample, sample]), \
+                patch.object(app, "chat", side_effect=[OSError(), {"content":"OK"}]) as chat:
+            classroom.connect_ai("--ai")
+            self.assertEqual(chat.call_count, 2)
+            self.assertEqual(app.key, sample)
+            self.assertNotIn(sample, str(output.call_args_list))
+
+    def test_explicit_offline(self):
+        with patch.dict(classroom.os.environ, {"DEEPSEEK_API_KEY": "dummy"}), \
+                patch("builtins.print"), patch.object(classroom.getpass, "getpass") as prompt, \
+                patch.object(app, "chat") as chat:
+            classroom.connect_ai("--offline")
+            prompt.assert_not_called()
+            chat.assert_not_called()
+            self.assertFalse(app.key)
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
-usage() { echo "用法：$0 [--help]  在已部署的 Nginx 中启用临时课堂演示"; }
+usage() { echo "用法：$0 [--ai | --offline | --help]  --ai 必须连上 DeepSeek，--offline 直接离线"; }
 case "$#:${1-}" in
-    0:) ;;
+    0:|1:--ai|1:--offline) ;;
     1:--help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
 esac
@@ -16,4 +16,4 @@ if [[ ! -r .env || ! -f out/index.html || ! -d .logops/console ]]; then
     exit 1
 fi
 umask 077
-exec python3 classroom.py
+exec python3 classroom.py "$@"

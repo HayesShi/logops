@@ -156,12 +156,22 @@ def settings():
     return address, port
 
 
-def connect_ai():
+def connect_ai(mode=""):
+    app.key = ""
     candidate = os.environ.pop("DEEPSEEK_API_KEY", "").strip()
+    if mode == "--offline":
+        print("本次为离线演示，AI 自动执行不可用。")
+        return
+    required = mode == "--ai"
+    prompt = ("在线演示 · 请粘贴 DeepSeek API 密钥后按回车（隐藏输入） " if required
+              else "DeepSeek 密钥（隐藏输入，直接回车使用离线编排） ")
     while True:
         if not candidate:
-            candidate = getpass.getpass("DeepSeek 密钥（隐藏输入，直接回车使用离线编排） ").strip()
+            candidate = getpass.getpass(prompt).strip()
         if not candidate:
+            if required:
+                print("未收到密钥，仍在等待。需要离线演示请按 Ctrl+C，再执行 ./demo.sh --offline。")
+                continue
             print("已选择离线编排。")
             return
         if re.fullmatch(r"sk-[a-zA-Z0-9_-]{14,180}", candidate):
@@ -215,11 +225,13 @@ def main():
             try:
                 ACTIVE.touch()
                 check_nginx(port)
-                connect_ai()
+                mode = sys.argv[1] if len(sys.argv) > 1 else ""
+                connect_ai(mode)
                 print(f"浏览器打开 http://{app.host}/")
                 while not server.pairing.approve(input("请输入浏览器显示的六位配对码 ").strip()):
                     print("配对码无效或已过期，请刷新网页后重试。")
-                print("浏览器已配对，演示限时 45 分钟。保持窗口打开，按 Ctrl+C 结束。", flush=True)
+                state = "DeepSeek 已连接" if app.key else "离线模式，AI 自动执行不可用"
+                print(f"浏览器已配对 · {state} · 45 分钟。保持窗口打开，按 Ctrl+C 结束。", flush=True)
                 threading.Thread(target=app.sampler, daemon=True, name="station-sampler").start()
                 time.sleep(SESSION_SECONDS)
             finally:
