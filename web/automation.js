@@ -120,6 +120,11 @@ function onlineGoal(text,allow,serverRules){
   }else if(/小时|几点|报错|高峰/.test(text)){
     rule='query 按小时分组会统计全天，top 只控制返回条数，范围是 1 到 20。问最高时只返回第一名。'+rule;
   }
+  if(!allow.length&&/(?:演示|展示|示范|演练|全流程|全过程)/.test(text)){
+    const aim='若未指定具体排查目标，围绕系统当前是否适合现场演示，自行决定查哪些证据。做到足以判断就结束。';
+    const format='每次严格返回单个 JSON，工具用 {"tool":"工具名","args":{},"why":"用途"}，结束用 {"answer":"结论和依据"}，不能输出其他字段或正文。';
+    if(text.length+taskNote.length+aim.length+format.length+rule.length<=360)rule=aim+format+rule;
+  }
   const goal=goalWithSources(text);
   return goal.length+taskNote.length+rule.length<=360?goal+taskNote+rule:goal;
 }

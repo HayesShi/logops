@@ -28,6 +28,10 @@ const correct={...wrong,steps:[db],goal:context.goalWithSources(goal),answer:'�
 assert.ok(context.goalAudit(correct).note.includes('25,061'));
 assert.ok(!context.goalBrief(correct).includes('口径说明'));
 assert.ok(!context.goalAudit({...wrong,status:'running'}).missing);
+const vague='展示一套完整的自动化运维全过程';
+assert.equal(context.originalGoal(context.onlineGoal(vague,[],false)),vague);
+assert.ok(context.onlineGoal(vague,[],false).includes('结论和依据'));
+assert.equal(context.onlineGoal(vague,[],true),vague);
 const only='我只想知道现在库里一共有多少条记录，别的都不用查。';
 assert.equal(context.originalGoal(context.onlineGoal(only,[],false)),only);
 assert.ok(context.onlineGoal(only,[],false).includes('只允许 database'));
