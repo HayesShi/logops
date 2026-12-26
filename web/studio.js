@@ -92,12 +92,16 @@ function showSteps(reply,list=[]){
     line.append(desc);block.append(line);
   }
 }
+let sessionEnded='';
 async function dashboardRequest(endpoint, options){
+  if(sessionEnded)throw Error(sessionEnded);
   const response=await fetch(endpoint,options);
-  if(classroom&&response.status===401){
-    location.replace('/');
-    throw Error('演示会话已结束，请重新配对。');
+  const type=response.headers.get('content-type')||'';
+  if(classroom&&(response.status===401||response.redirected||type.includes('text/html')&&response.ok)){
+    sessionEnded='演示连接已结束。请回到终端重新运行 ./demo.sh，再刷新页面配对。';
+    throw Error(sessionEnded);
   }
+  if(!type.includes('application/json'))throw Error('暂时连不上演示服务，请检查终端里演示台是否还在运行。');
   return response;
 }
 async function get(endpoint){
@@ -235,7 +239,7 @@ if(keyForm){
     settings.oncancel=e=>e.preventDefault();
     msg.textContent=q==='disconnect'?'正在断开…':'正在验证…';
     try{
-      const data=await fetch('connect',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({q})}).then(r=>r.json());
+      const data=await dashboardRequest('connect',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({q})}).then(r=>r.json());
       if(data.ok){
         connected=q!=='disconnect';status();
         keyForm.querySelector('.unlink').hidden=!connected;

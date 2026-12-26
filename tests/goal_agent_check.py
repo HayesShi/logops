@@ -44,6 +44,39 @@ class GoalTests(unittest.TestCase):
             start.assert_called_once()
             self.assertEqual(app.automation_view(ROLE)["schedule"]["run"], "actual")
 
+    def test_repeat_goal(self):
+        with patch.object(app, "scheduled_job", None), patch.object(app.threading, "Timer") as timer, \
+                patch.object(app.goal_agent, "start", return_value={"id":"actual"}) as start, \
+                patch.object(app.time, "monotonic", return_value=100) as clock:
+            data = dict(action="schedule", delay=0, interval=600, q="页面出错时查库")
+            rec = app.automation_action(data, ROLE, ROLE)["schedule"]
+            job = app.scheduled_job
+            self.assertEqual(timer.call_args.args[0], 0)
+            app.fire_schedule(job)
+            self.assertEqual(timer.call_args.args[0], 600)
+            clock.return_value = 1320
+            app.fire_schedule(job)
+            self.assertEqual(start.call_count, 2)
+            self.assertEqual(job["view"]["runs"], 2)
+            self.assertEqual(timer.call_args.args[0], 580)
+            self.assertTrue(app.automation_action(dict(action="cancel-schedule", id=rec["id"]), ROLE, ROLE)["ok"])
+            app.fire_schedule(job)
+            self.assertEqual(start.call_count, 2)
+
+    def test_repeat_health_expiry(self):
+        with patch.object(app, "scheduled_job", None), patch.object(app.threading, "Timer") as timer, \
+                patch.object(app, "key", ""), patch.object(app, "classroom_until", 500), \
+                patch.object(app.time, "monotonic", return_value=100), \
+                patch.object(app, "workflow_result", return_value={"workflow":{"id":"r"}}) as run:
+            data = dict(action="schedule", delay=0, interval=600, health=True)
+            for bad in (5, -1, 86401, True, 10.0):
+                self.assertRaises(ValueError, app.automation_action, dict(data, interval=bad), ROLE, ROLE)
+            app.automation_action(data, ROLE, ROLE)
+            app.fire_schedule(app.scheduled_job)
+            self.assertEqual(app.scheduled_job["view"]["status"], "finished")
+            self.assertEqual(run.call_args.args[0]["actions"], ["check"])
+            self.assertEqual(timer.call_count, 1)
+
     def test_timed_plan(self):
         with patch.object(app, "scheduled_job", None), patch.object(app.threading, "Timer"), \
                 patch.object(app, "workflow_result", return_value={"workflow":{"id":"actual"}}) as run:

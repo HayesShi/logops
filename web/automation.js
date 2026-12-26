@@ -24,13 +24,30 @@ function readDelayNumber(raw){
 }
 
 function timingRequest(text,now=new Date()){
+  // Recognize a cadence independently of the goal. Keep log time ranges intact.
+  text=text.normalize('NFKC');
+  const every=text.match(/(?:每\s*(?:间隔|隔|过)?|间隔|隔)\s*([0-9零一二两三四五六七八九十半]*)\s*(?:个)?(秒钟?|分钟|小时|刻钟)(?:\s*(?:做|跑|执行)?一(?:次|遍|轮))?/)
+    ||text.match(/(?<!近|前|后|这|过|上|下|最近)([0-9零一二两三四五六七八九十半]+)\s*个?(秒钟?|分钟|小时|刻钟)\s*一(?:次|遍|轮)/);
+  if(/每(?:个)?(?:分钟|小时|秒)(?:的)?(?:访问|请求|流量|报错|错误|数据|统计|平均|有多少)/.test(text)&&!/(?:定时|每隔|循环)/.test(text))return null;
+  if(every){
+    if(/别定时|不要定时|先别执行|取消定时|取消预约|不用每|不要每|别每|不需要每|不想每|别再|不要执行/.test(text))
+      return {error:'未开启重复任务。已有的任务可点「停止重复」。'};
+    const interval=(every[1]==='半'?0.5:readDelayNumber(every[1]||'一'))*({分钟:60,小时:3600,刻钟:900}[every[2]]||1);
+    if(!Number.isInteger(interval)||interval<10||interval>86400)return {error:'重复间隔可以设为 10 秒到 24 小时。'};
+    if(/(?:秒|分钟|小时)后|明天|后天|每天|每周|(?:点|:\d\d)\s*(?:开始|起)|只跑|一共|共跑|持续\d|执行完就停/.test(text))
+      return {error:'重复任务会立即开始，持续到你停止或配对结束。请去掉额外的起止条件。'};
+    const core=text.replace(every[0],' ').replace(/^(?:[^，。]*?(?:演示|展示|示范)[^，。]*?功能\s*)?(?:定时|自动|帮我|给我|请|做一遍|做一次|跑一次|来一次|[，,、。！\s])*/,'').trim();
+    const health=/(?:体检|巡检|健康检查|检查服务|检查网站|检查网页|检查系统|系统.{0,6}正常|网站.{0,6}正常)/.test(core)
+      &&!/(?:备份|恢复|更新|重建|清理|删除|归档|对比|只看|不用|不要|别查|不查|跳过)/.test(core);
+    return {interval,delay:0,goal:core,health};
+  }
   const relative=text.match(/([0-9零一二两三四五六七八九十]+)\s*(秒钟?|分钟|小时)\s*(?:以?后|之后|倒计时|再开始|再执行)/);
   const clock=text.match(/(?:今天|今晚|下午|上午|晚上|中午|早上|到|在|定时|定在|^)\s*([0-9零一二两三四五六七八九十]{1,3})(?:[:：](\d{2})|点(?:([0-9零一二两三四五六七八九十]{1,3})分?|半)?)(?=钟|左右|整|开始|执行|启动|自动|帮|检查|跑|再|[，。,\s]|$)/);
   const timed=/定时|预约|倒计时|延迟|过一会|稍后|到点|每隔|每天|每周|每分钟|每小时|明天.{0,6}(?:点|:|：)/.test(text);
   const clockAction=clock&&(/开始|启动|执行|到时|提醒|自动|定在/.test(text)||/^(帮我|检查|再|跑)/.test(text.slice(clock.index+clock[0].length).trim()));
   if(!relative&&!timed&&!clockAction)return null;
   if(/每隔|每[天周日月]|每(?:\d+)?(?:分钟|小时|秒)|反复执行|循环执行/.test(text))
-    return {error:'这里支持单次预约。请指定一次启动时间，例如「30 秒后检查网页」。'};
+    return {error:'请输入重复间隔，例如「每十分钟检查网页」。'};
   if(/明天|后天|下周|取消预约|取消定时|不要定时|别定时|先别执行/.test(text))
     return {error:'请核对本次启动时间，或选择立即执行。'};
   const countdown=text.match(/(?:倒计时|延迟|等|过)\s*([0-9零一二两三四五六七八九十]+)\s*(秒钟?|分钟|小时)/);
@@ -276,7 +293,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
   const timingBar=add(form,'div','timingBar');
   const timingMode=add(timingBar,'select');
   timingMode.setAttribute('aria-label','启动方式');
-  for(const [value,label] of [['now','立即执行'],['delay','倒计时'],['at','指定时间']]){
+  for(const [value,label] of [['now','立即执行'],['delay','倒计时'],['at','指定时间'],['repeat','重复执行']]){
     const option=add(timingMode,'option','',label);
     option.value=value;
   }
@@ -295,12 +312,16 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
   appointment.append(cancelTimer);
   appointment.hidden=timedTask.hidden=true;
   let schedule=null, browserTimer=null, serverOffset=0, timingIssue='', timedGoal='', suggested=false;
-  let changingSchedule=false;
+  let changingSchedule=false, repeatHealth=false;
   const waiting=()=>schedule?.status==='pending'||schedule?.status==='starting';
   function timeFields(){
-    delayBox.hidden=delayLabel.hidden=timingMode.value!=='delay';
+    const repeat=timingMode.value==='repeat';
+    delayBox.hidden=delayLabel.hidden=!repeat&&timingMode.value!=='delay';
+    delayLabel.textContent=repeat?'秒一次，立即开始':'秒后启动';
+    delayBox.min=repeat?10:1;
+    delayBox.setAttribute('aria-label',repeat?'间隔秒数':'等待秒数');
     clockBox.hidden=timingMode.value!=='at';
-    timingHelp.textContent=timingIssue||(timingMode.value==='at'?'今天 · 浏览器当地时间':
+    timingHelp.textContent=(timingMode.value==='at'?'今天 · 浏览器当地时间':
       timingMode.value==='delay'?'从确认后开始计时':'');
     timedTask.hidden=!suggested||timingMode.value==='now'||Boolean(timingIssue);
     timedTask.textContent=timedTask.hidden?'':'演示任务 · '+timedGoal;
@@ -310,7 +331,9 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     timingIssue=parsed?.error||'';
     timedGoal=parsed?.goal??question.value.trim();
     suggested=Boolean(parsed?.demo);
-    timingMode.value=parsed?.at?'at':parsed?'delay':'now';
+    repeatHealth=Boolean(parsed?.health);
+    timingMode.value=parsed?.interval?'repeat':parsed?.at?'at':parsed&&!timingIssue?'delay':'now';
+    if(parsed?.interval)delayBox.value=parsed.interval;
     if(parsed?.at)clockBox.value=parsed.at.toTimeString().slice(0,5);
     if(parsed?.delay)delayBox.value=parsed.delay;
     timeFields();
@@ -322,6 +345,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     if(timingIssue)throw Error(timingIssue);
     if(timingMode.value==='now')return 0;
     let seconds=Number(delayBox.value);
+    if(timingMode.value==='repeat'&&seconds<10)throw Error('重复间隔最短为 10 秒。');
     if(timingMode.value==='at'){
       const date=new Date();
       const [h,m]=clockBox.value.split(':').map(Number);
@@ -332,10 +356,21 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     return seconds;
   }
   function drawAppointment(){
-    appointment.hidden=!waiting();
+    appointment.hidden=!waiting()||(typeof sessionEnded!=='undefined'&&Boolean(sessionEnded));
     if(appointment.hidden)return;
     const left=Math.max(0,Math.ceil(schedule.due-Date.now()/1000-serverOffset));
     const when=new Date((schedule.due-serverOffset)*1000).toLocaleTimeString('zh-CN',{hour12:false});
+    const n=schedule.interval;
+    cancelTimer.textContent=n?'停止重复':'取消定时';
+    if(n){
+      const period=n%3600===0?n/3600+' 小时':n%60===0?n/60+' 分钟':n+' 秒';
+      remaining.textContent='每 '+period+' 一次';
+      const progress=schedule.status==='starting'?'正在执行第 '+(schedule.runs+1)+' 轮':
+        (schedule.runs?'已启动 '+schedule.runs+' 轮 · ':'')+'下次 '+when;
+      appointmentText.textContent=originalGoal(schedule.title)+' · '+progress+(schedule.error?' · '+schedule.error:'');
+      cancelTimer.disabled=changingSchedule;
+      return;
+    }
     remaining.textContent=left?'还有 '+left+' 秒':'正在启动…';
     appointmentText.textContent=when+' · '+originalGoal(schedule.title)+(snapshot.scheduler?'':' · 本次请保持编排页打开');
     cancelTimer.disabled=changingSchedule||schedule.status!=='pending';
@@ -346,7 +381,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     const next=value.schedule;
     if(next?.id!==schedule?.id&&next?.status==='pending')serverOffset=value.server_time-Date.now()/1000;
     schedule=next;
-    if(wasWaiting&&!waiting())taskNotice.textContent=next?.error||(next?'已到点，任务已启动。':'预约已取消。');
+    if(wasWaiting&&!waiting())taskNotice.textContent=next?.error||next?.reason||(next?'已到点，任务已启动。':'预约已取消。');
     if(next?.status==='error'&&!question.value)taskNotice.textContent=next.error;
     drawAppointment();
   }
@@ -356,7 +391,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     try{
       if(snapshot.scheduler)await api('automation',{action:'cancel-schedule',id:schedule.id});
       else clearTimeout(browserTimer);
-      schedule=null;taskNotice.textContent='已取消定时，可修改后重新预约。';
+      taskNotice.textContent=schedule.interval?'已停止重复，保留本轮和历史记录。':'已取消定时。';schedule=null;
     }catch(error){taskNotice.textContent=error.message}
     finally{changingSchedule=false;drawAppointment();updateControls()}
   }
@@ -378,8 +413,10 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
   async function reserve(payload,delay,title){
     changingSchedule=true;busy=true;updateControls();
     try{
+      const repeat=timingMode.value==='repeat';
+      if(repeat&&!snapshot.repeat_supported)throw Error('演示台版本过旧，请更新代码并重新启动演示台。');
       if(snapshot.scheduler){
-        const result=await api('automation',{...payload,action:'schedule',delay});
+        const result=await api('automation',{...payload,action:'schedule',delay:repeat?0:delay,interval:repeat?delay:0});
         schedule=result.schedule;serverOffset=result.server_time-Date.now()/1000;
       }else localAppointment(payload,delay,title);
       hiddenRun=snapshot.workflows[0]?.id;
@@ -449,6 +486,14 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
   },'automationBack');
   goalActions.append(again,download,stop);
   function showGoal(job){
+    if(job?.source==='定时启动 · 全身体检'){
+      const step=job.steps[0];
+      summaryBox.hidden=false;
+      summaryHead.textContent=job.status==='running'?'正在检查网页、数据库和主机':'本轮体检';
+      summaryText.textContent=step.detail||(job.status==='error'?'巡检未通过，点开节点检查详情。':'');
+      sourceProof.hidden=again.hidden=download.hidden=stop.hidden=true;
+      return;
+    }
     summaryBox.hidden=!job?.adaptive;
     if(summaryBox.hidden)return;
     const active=job.status==='running';
@@ -614,12 +659,17 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     try{delay=getDelay()}catch(error){taskNotice.textContent=error.message;return}
     const request=delay||suggested?timedGoal:question.value.trim();
     if(!request){
+      if(timingMode.value==='repeat'){taskNotice.textContent='多久一次已经记下了。要检查什么？';return;}
       taskNotice.textContent='请补充到点要做的事，或点击「定时演示」。';return;
     }
     const parent=revising?preview.token:undefined;
-    const automatic=event.submitter===autoButton||(!event.submitter&&snapshot.ai&&!revising);
+    const automatic=(snapshot.ai||repeatHealth&&timingMode.value==='repeat')&&!revising&&event.submitter!==previewButton;
     if(follow&&!automatic)return;
     if(automatic && (autoButton.hidden||autoButton.disabled||parent))return;
+    if(automatic&&!snapshot.ai&&delay&&repeatHealth){
+      await reserve({health:true},delay,request);
+      return;
+    }
     if(delay&&snapshot.ai&&!parent){
       if(!automatic){
         taskNotice.textContent='到点后由 DeepSeek 根据实际结果决定步骤。核对时间和任务后，点「确认定时」。';
@@ -896,7 +946,14 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
   }
 
   function updateControls() {
-    if(!snapshot)return;
+    if(!snapshot)return;  // Wait for server capabilities.
+    const disconnected=typeof sessionEnded!=='undefined'&&Boolean(sessionEnded);
+    if(disconnected){
+      taskNotice.textContent='';
+      appointment.hidden=true;
+      question.disabled=autoButton.disabled=previewButton.disabled=launchButton.disabled=true;
+      return;
+    }
     const admin=snapshot.role==='管理员';
     const hasText=Boolean(question.value.trim());
     const expired=preview && preview.expiresAt<=Date.now();
@@ -905,8 +962,9 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     timingMode.disabled=delayBox.disabled=clockBox.disabled=working;
     timingBar.hidden=waiting();
     autoHint.hidden=true;
-    workspace.classList.toggle('simpleGoals',snapshot.ai);
-    if(!snapshot.ai||preview)manualPanel.open=true;
+    workspace.classList.add('simpleGoals');
+    if(preview)manualPanel.open=true;
+    composer.hidden=waiting();
     manualPanel.hidden=waiting();
     graphHeader.hidden=snapshot.ai&&!selectedRun;
     const flow=graphData().workflow;
@@ -917,11 +975,10 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     if(snapshot.ai&&!preview&&!selectedRun&&question.value.trim()){
       summaryBox.hidden=true;workflowHead.hidden=true;taskTimeline.hidden=true;more.hidden=true;
     }
-    if(!snapshot.ai&&suggested)timedTask.hidden=false;
+    if(!snapshot.ai&&suggested&&timed)timedTask.hidden=false;
     if(suggested&&timed)timedTask.textContent=snapshot.ai?'演示任务 · '+timedGoal:'离线演示 · 到点后执行项目巡检。';
     autoButton.textContent='开始';
-    if(snapshot.ai&&!manualPanel.open&&!timingIssue)timedTask.hidden=true;
-    if(snapshot.ai&&timingIssue&&!manualPanel.open){timedTask.hidden=false;timedTask.textContent=timingIssue;}
+    if(!manualPanel.open)timedTask.hidden=true;
     launchButton.textContent=timed?'确认定时':'执行计划';
     if(!timed)launchButton.insertAdjacentHTML('afterbegin',icon('Play'));
     const otherJob=snapshot.workflows[0]?.status==='running'||snapshot.recovery.current?.status==='running';
@@ -937,12 +994,13 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     editMode.setAttribute('aria-pressed',String(revising));
     presets.hidden=revising;
     previewButton.textContent=revising?'更新计划':timed&&snapshot.ai?'查看安排':'生成计划';
-    autoButton.hidden=!snapshot.ai||revising||readonly;
-    permissions.hidden=autoButton.hidden||suggested&&timed;
+    autoButton.hidden=revising||readonly;
+    if(!snapshot.ai&&!(repeatHealth&&timingMode.value==='repeat')&&hasText)autoButton.textContent='生成计划';
+    permissions.hidden=!snapshot.ai||autoButton.hidden||suggested&&timed;
     scopes.missing.parentElement.hidden=!scopes.backup.checked;
     for(const input of Object.values(scopes))input.disabled=working;
     for(const b of presets.children)b.hidden=!snapshot.ai&&b.dataset.online==='true';
-    previewButton.hidden=Boolean(follow)&&!autoButton.hidden;
+    previewButton.hidden=Boolean(follow||!snapshot.ai)&&!autoButton.hidden;
     previewButton.className=autoButton.hidden?'automationPrimary':'automationOutline';
     toggle.hidden=!admin;
     toggle.disabled=!admin||working;
@@ -960,7 +1018,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     else if(hasText)planNotice.textContent='请先生成新计划。';
     else planNotice.textContent='';
     for(const b of presets.children)b.disabled=question.disabled;
-    for(const b of historyRows.querySelectorAll('button'))b.disabled=working;
+    for(const b of historyRows.querySelectorAll('button'))b.disabled=busy||running;
   }
 
   async function refresh() {
@@ -984,7 +1042,12 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
       if(recovery.enabled&&recovery.cooldown)reason.textContent+=' · 冷却 '+recovery.cooldown+'s';
       renderGraphs();renderHistory();updateControls();
       if(firstLoad && initialRequest && canPlan())question.focus();
-    }catch(error){if(!disposed)notify(error)}
+    }catch(error){
+      if(!disposed){
+        notify(error);
+        if(typeof sessionEnded!=='undefined'&&sessionEnded)updateControls();
+      }
+    }
     finally{requestPending=false}
   }
   refresh();

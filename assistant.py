@@ -385,7 +385,7 @@ def automation_view(role):
                          else all(s.get("action") in catalog for s in w["steps"]))]
         return {
             "role": role, "ai": bool(key) and role in ("管理员", DEMO_ROLE),
-            "scheduler": True, "server_time": time.time(),
+            "scheduler": True, "repeat_supported": True, "server_time": time.time(),
             "schedule": (copy.deepcopy(scheduled_job["view"]) if scheduled_job
                          and scheduled_job["role"] == role else None),
             "runtime": runtime,
@@ -442,6 +442,13 @@ def keep_preview(plan, user, parent=None):
             "steps": steps, "graph": plan["graph"]}
 
 
+def arm_schedule(job, delay):
+    timer = threading.Timer(delay, fire_schedule, args=(job,))
+    timer.daemon = True
+    job["timer"] = timer
+    timer.start()
+
+
 def fire_schedule(job):
     with guard:
         if scheduled_job is not job or job["view"]["status"] != "pending":
@@ -455,8 +462,7 @@ def fire_schedule(job):
             if not lock.acquire(False):
                 raise ValueError("到点时有其他任务运行，本次未启动")
             try:
-                plan = job["plan"]
-                plan["source"] = "定时启动 · " + plan["source"]
+                plan = dict(job["plan"], source="定时启动 · " + job["plan"]["source"])
                 result = workflow_result(plan)
             finally:
                 lock.release()
@@ -466,11 +472,33 @@ def fire_schedule(job):
         if result.get("error"):
             raise ValueError(result["error"])
         with guard:
-            job["view"].update(status="started", run=result.get("id") or result["workflow"]["id"])
+            view = job["view"]
+            view.update(status="started", run=result.get("id") or result["workflow"]["id"])
+            view["runs"] += 1
+            view.pop("error", None)
     except Exception as exc:
         with guard:
             job["view"].update(status="error", error=str(exc) if isinstance(exc, ValueError)
                                else "定时任务启动异常，请核对执行历史")
+    finally:
+        with guard:
+            if scheduled_job is job and job["view"].get("interval"):
+                schedule_next(job)
+
+
+def schedule_next(job):
+    """Keep the original cadence. Missed runs never accumulate or overlap."""
+    view = job["view"]
+    now = time.monotonic()
+    interval = view["interval"]
+    missed = max(0, int((now - job["deadline"]) // interval))
+    job["deadline"] += (missed + 1) * interval
+    if job["role"] == DEMO_ROLE and classroom_until and job["deadline"] >= classroom_until:
+        view.update(status="finished", reason="配对结束前已无下一轮")
+        return
+    delay = job["deadline"] - now
+    view.update(status="pending", due=time.time() + delay)
+    arm_schedule(job, delay)
 
 
 def schedule_action(payload, role, user, catalog):
@@ -479,21 +507,30 @@ def schedule_action(payload, role, user, catalog):
         current = scheduled_job
         if payload["action"] == "cancel-schedule":
             if not current or current["role"] != role or current["user"] != user or (
-                    current["view"]["id"] != payload.get("id") or current["view"]["status"] != "pending"):
+                    current["view"]["id"] != payload.get("id") or
+                    current["view"]["status"] not in ("pending", "starting")):
                 return {"error": "该预约已结束或已开始执行"}
+            if current["view"]["status"] == "starting" and not current["view"].get("interval"):
+                return {"error": "任务已启动，请查看执行进度"}
             current["timer"].cancel()
             scheduled_job = None
             return {"ok": True}
         if current and current["view"]["status"] in ("pending", "starting"):
             return {"error": "已有待执行的预约，请先取消或等待它启动"}
         delay = payload.get("delay")
-        if type(delay) is not int or not 1 <= delay <= 86400:
+        interval = payload.get("interval", 0)
+        if type(interval) is not int or interval != 0 and not 10 <= interval <= 86400:
+            raise ValueError("重复间隔可设置为 10 秒到 24 小时")
+        if type(delay) is not int or not (0 if interval else 1) <= delay <= 86400:
             raise ValueError("请设置一天内的启动时间")
         if role == DEMO_ROLE and classroom_until and time.monotonic()+delay >= classroom_until:
             raise ValueError("启动时间超出本次配对时限，请缩短倒计时")
         job = {"user": user, "role": role}
         token = payload.get("token")
-        if token is not None:
+        if payload.get("health") is True and not key and token is None:
+            job["plan"] = {"actions":["check"], "source":"全身体检"}
+            title = "全身体检"
+        elif token is not None:
             entry = pending_plans.get(token) if isinstance(token, str) else None
             if not entry or entry["owner"] != user or entry["expires"] <= time.monotonic():
                 raise ValueError("计划已失效，请重新生成")
@@ -507,12 +544,10 @@ def schedule_action(payload, role, user, catalog):
             job["request"] = {k: payload.get(k) for k in ("q", "allow", "follow")}
             job["request"]["allow"] = payload.get("allow", [])
             title = payload["q"]
-        job["view"] = {"id": secrets.token_hex(8), "due": time.time()+delay,
-                       "title": title, "status": "pending"}
-        timer = threading.Timer(delay, fire_schedule, args=(job,))
-        timer.daemon = True
-        job["timer"] = timer
-        timer.start()
+        job["deadline"] = time.monotonic()+delay
+        job["view"] = {"id": secrets.token_hex(8), "due": time.time()+delay, "interval": interval,
+                       "title": title, "status": "pending", "runs": 0}
+        arm_schedule(job, delay)
         scheduled_job = job
         if token:
             del pending_plans[token]

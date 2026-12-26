@@ -42,4 +42,27 @@ assert.equal(when('下午三点半开始检查服务').at.getHours(),15);
 assert.equal(when('下午三点半开始检查服务').at.getMinutes(),30);
 assert.ok(when('定时 07:10 检查网站').error);
 assert.ok(when('每天检查网站').error);
+const repeat=when('我现在要演示定时自动化运维的功能 每十分钟做一遍全身体检');
+assert.equal(repeat.interval,600);
+assert.equal(repeat.goal,'全身体检');
+assert.equal(repeat.health,true);
+assert.equal(when('每隔 10 秒查一下报错最多的页面').interval,10);
+assert.equal(when('每分钟看看有没有异常').interval,60);
+assert.equal(when('隔两分钟检查一下').interval,120);
+assert.equal(when('半小时一次，检查服务').interval,1800);
+assert.equal(when('每半小时查最近五分钟的报错').goal,'查最近五分钟的报错');
+assert.ok(when('不要每十秒检查网页').error);
+assert.ok(when('每五秒检查服务').error);
+assert.equal(when('最近十分钟有没有报错'),null);
+const studio=fs.readFileSync(__dirname+'/../web/studio.js','utf8');
+const requestCode=studio.slice(studio.indexOf('let sessionEnded='),studio.indexOf('async function get('));
+async function checkConnection(){
+  let calls=0;
+  const api={classroom:true,fetch:async()=>{calls++;return {status:200,ok:true,redirected:true,headers:{get:()=> 'text/html'}}}};
+  vm.runInNewContext(requestCode,api);
+  await assert.rejects(api.dashboardRequest('automation'),/重新运行/);
+  await assert.rejects(api.dashboardRequest('automation'),/重新运行/);
+  assert.equal(calls,1);
+}
+checkConnection().catch(e=>{console.error(e);process.exitCode=1});
 console.log('PASS: timing, classroom demo, natural-language times and historical windows');
