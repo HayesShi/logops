@@ -385,7 +385,7 @@ def automation_view(role):
                          else all(s.get("action") in catalog for s in w["steps"]))]
         return {
             "role": role, "ai": bool(key) and role in ("管理员", DEMO_ROLE),
-            "scheduler": True, "auto_review": True, "repeat_supported": True, "server_time": time.time(),
+            "scheduler": True, "auto_review": True, "agent_rules": True, "repeat_supported": True, "server_time": time.time(),
             "schedule": (copy.deepcopy(scheduled_job["view"]) if scheduled_job
                          and scheduled_job["role"] == role else None),
             "runtime": runtime,

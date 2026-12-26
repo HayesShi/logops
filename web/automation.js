@@ -105,11 +105,30 @@ function goalWithSources(text){
   return asksForStoredRows(text)&&text.length+dbSourceNote.length<=360?text+dbSourceNote:text;
 }
 function originalGoal(text){
+  if(text.includes(taskNote))text=text.split(taskNote)[0];
   return text.endsWith(dbSourceNote)?text.slice(0,-dbSourceNote.length):text;
+}
+// Older paired sessions keep their Python process until the pairing expires.
+const taskNote='\n执行边界：';
+function onlineGoal(text,allow,serverRules){
+  if(serverRules)return text;
+  const tools=['live','alerts','probe','traffic','history','database','backups','check','query',...allow.filter(a=>a!=='missing')];
+  let rule='仅可选 '+tools.join('、')+'。请自主决定步骤，做过的动作不要重复。没有进一步必要操作时直接用 answer 总结真实结果。';
+  if(asksForStoredRows(text)&&/只想|只查|只看|只要|仅查|其他都不用|别的都不用/.test(text)
+     &&!/(如果|要是|否则|再|然后|顺便|同时|对比|分别|并且|网页|报表|备份|告警|主机)/.test(text)){
+    rule='本次只允许 database 工具。请直接用 total_rows 回答记录总数，禁止 query 或读取其他来源。';
+  }else if(/小时|几点|报错|高峰/.test(text)){
+    rule='query 按小时分组会统计全天，top 只控制返回条数，范围是 1 到 20。问最高时只返回第一名。'+rule;
+  }
+  const goal=goalWithSources(text);
+  return goal.length+taskNote.length+rule.length<=360?goal+taskNote+rule:goal;
 }
 function goalAudit(job){
   if(!job.adaptive||job.status!=='ok')return {};
   const db=job.steps.find(s=>s.status==='ok'&&s.action==='database'&&Number.isInteger(s.evidence?.total_rows));
+  if(db&&job.steps.length>1&&/(?:只做了|仅做了|只进行了|仅执行了|仅查询了)(?:这)?(?:一|1)/.test(job.answer||'')){
+    return {conflict:true,note:'实际执行了 '+job.steps.length+' 步。数据库指标表共 '+db.evidence.total_rows.toLocaleString('zh-CN')+' 行。'};
+  }
   if(db)return {note:'数据库回执 · PostgreSQL 指标表共 '+db.evidence.total_rows.toLocaleString('zh-CN')+' 行 · 最近入库 '+(db.evidence.latest_day||'暂无')};
   if(asksForStoredRows(originalGoal(job.goal))){
     return {missing:true,note:'本次没有数据库查询回执，入库行数未核实。日志请求数不能代替指标表行数。'};
@@ -118,7 +137,7 @@ function goalAudit(job){
 }
 function goalBrief(job) {
   const audit=goalAudit(job);
-  return [originalGoal(job.goal),audit.note,audit.missing?'请以各步骤回执为准。':job.answer,...job.steps.map((s,i)=>
+  return [originalGoal(job.goal),audit.note,audit.missing||audit.conflict?'请以各步骤回执为准。':job.answer,...job.steps.map((s,i)=>
     (i+1)+'. '+s.title+' ['+s.status+']\n'+s.why+'\n'+JSON.stringify(s.args)+'\n'+goalEvidence(s))].filter(Boolean).join('\n\n');
 }
 
@@ -502,7 +521,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     sourceProof.hidden=job.offline||!audit.note;
     sourceProof.textContent=audit.note||'';
     sourceProof.classList.toggle('missing',Boolean(audit.missing));
-    summaryText.textContent=audit.missing?'可点「接着问」要求查询数据库实际行数，其他结果见下方节点。':
+    summaryText.textContent=audit.conflict?'模型描述的步骤数与实际记录不符，请以下方节点为准。':audit.missing?'可点「接着问」要求查询数据库实际行数，其他结果见下方节点。':
       job.answer||(active?(job.offline?'正在检查，结果会显示在这里…':'DeepSeek 正在根据实际结果决定下一步…'):'上次运行中断，请核对已完成的步骤。');
     again.hidden=active||!snapshot.ai||!canPlan();
     download.hidden=active;stop.hidden=!active||job.role!==snapshot.role;
@@ -682,7 +701,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
         renderGraphs(true);return;
       }
       const allow=suggested?[]:taskScopes(request);
-      await reserve({action:'goal',q:goalWithSources(request),allow,follow},delay,request);
+      await reserve({action:'goal',q:onlineGoal(request,allow,snapshot.agent_rules),allow,follow},delay,request);
       return;
     }
     if(automatic&&!delay){
@@ -691,7 +710,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
       taskNotice.textContent='正在提交目标…';
       updateControls();
       try{
-        const result=await api('automation',{action:snapshot.ai?'goal':'auto',q:snapshot.ai?goalWithSources(request):request,allow,follow});
+        const result=await api('automation',{action:snapshot.ai?'goal':'auto',q:snapshot.ai?onlineGoal(request,allow,snapshot.agent_rules):request,allow,follow});
         if(!result.preview){
           if(!result.id)throw Error(result.error||'任务未启动');
           hiddenRun=snapshot.workflows[0]?.id===result.id?null:snapshot.workflows[0]?.id;

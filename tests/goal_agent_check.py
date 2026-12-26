@@ -233,6 +233,27 @@ class GoalTests(unittest.TestCase):
         self.assertIn("/b", self.messages[0])
         self.assertIn("结果", self.messages[0])
 
+    def test_hour_top_and_invalid_args_recovery(self):
+        job = self.run_goal([call("query", group=["hour"], top=25),
+                             call("query", group=["hour"], top=24), {"answer":"结果"}])
+        self.assertEqual(job["status"], "ok")
+        self.assertEqual(len(job["steps"]), 1)
+        self.assertEqual(job["steps"][0]["args"]["top"], 24)
+        self.assertIn("24", self.messages[1])
+        self.assertRaises(ValueError, query, app.ROOT, {"group":["path"], "top":24})
+
+    def test_database_only_rejects_extra_log_query(self):
+        prompt = "我只想知道现在库里一共有多少条记录，别的都不用查。"
+        with patch.object(app, "database_query", return_value={"total_rows":17}), \
+                patch.object(app.goal_agent, "query", side_effect=AssertionError("extra log query")), \
+                patch.object(app, "chat", side_effect=[{"content":json.dumps(x)} for x in
+                        (call("query"), call("database"), {"answer":"17 行"})]):
+            self.assertIn("id", app.automation_action(dict(action="goal", q=prompt), ROLE, ROLE))
+            job = self.wait()
+            self.assertEqual(job["status"], "ok")
+            self.assertEqual([s["action"] for s in job["steps"]], ["database"])
+        self.assertIn("probe", app.goal_agent.tool_scope("如果报表能打开就只查库里几行", set()))
+
     def test_filters(self):
         data = query(app.ROOT, dict(start=9, end=11, method="GET", group=["path"], sort="5xx_pct"))
         self.assertEqual([data["matched"], data["invalid"], data["rows"][0]["5xx_pct"]], [4,1,100])

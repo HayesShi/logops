@@ -28,6 +28,12 @@ const correct={...wrong,steps:[db],goal:context.goalWithSources(goal),answer:'�
 assert.ok(context.goalAudit(correct).note.includes('25,061'));
 assert.ok(!context.goalBrief(correct).includes('口径说明'));
 assert.ok(!context.goalAudit({...wrong,status:'running'}).missing);
+const only='我只想知道现在库里一共有多少条记录，别的都不用查。';
+assert.equal(context.originalGoal(context.onlineGoal(only,[],false)),only);
+assert.ok(context.onlineGoal(only,[],false).includes('只允许 database'));
+assert.equal(context.onlineGoal(only,[],true),only);
+assert.ok(context.onlineGoal('几点出错最多',[],false).includes('范围是 1 到 20'));
+assert.ok(context.goalAudit({...correct,answer:'仅做了这一项查询',steps:[steps[0],db]}).conflict);
 console.log('PASS: database row provenance and unverified result handling');
 const when=(text)=>context.timingRequest(text,new Date(2026,11,26,8,0));
 const demo=when('我要给老师演示这个能自动定时开始的工作流');
