@@ -38,14 +38,17 @@
 .station .labDetails summary{cursor:pointer;font-weight:600}
 .station .labDetails code{display:inline-block;margin:9px 0 3px;background:#16293d;color:#fff;padding:5px 12px;border-radius:5px}
 .station .labPreview,.station .labCharts{display:grid;gap:16px;grid-template-columns:repeat(2,minmax(0,1fr));margin:16px 0}
+.station .labPreview{grid-template-columns:repeat(3,minmax(0,1fr))}
 .station .labPreview>div,.station .labChart{margin:0;padding:16px 18px;background:#f4f7fb;border-radius:9px}
 .station .labPreview p{margin:6px 0 0;color:#526680;font-size:13px}
 .station .labChart figcaption{font-weight:640}
-.station .labBar{display:grid;grid-template-columns:2.2em minmax(12px,1fr) 6.6em;gap:9px;margin-top:12px;align-items:center}
+.station .labBar{display:grid;grid-template-columns:4.2em minmax(12px,1fr) 6.6em;gap:9px;margin-top:12px;align-items:center}
 .station .labBar b{text-align:right;white-space:nowrap}
 .station .labTrack,.station .labTrack i{display:block;height:13px;background:#e3eaf3;border-radius:3px}
 .station .labTrack i{background:#879ebc}
+.station .labBar:nth-of-type(2) i{background:#716cb4}
 .station .labBar:last-child i{background:#2667b8}
+.station .labScroll .labTimes{min-width:560px}
 @media(max-width:740px){
   .station .labPreview,.station .labCharts{grid-template-columns:1fr}
   .station .labSwitch{flex:1 0 100%}

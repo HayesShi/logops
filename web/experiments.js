@@ -31,7 +31,7 @@ window.mountExperiments = (parent, api) => {
   status.setAttribute('role','status');
   const output=add(panel,'div','labOutput');
   const further=add(panel,'details','labDetails');
-  const summary=add(further,'summary','','查看终端命令和实验方法');
+  add(further,'summary','','查看终端命令和实验方法');
   const command=add(further,'code');
   const method=add(further,'p');
 
@@ -76,7 +76,7 @@ window.mountExperiments = (parent, api) => {
     const result=job?.events.find(e=>e.event==='summary');
     if(!sample){
       const flow=add(output,'div','labPreview');
-      for(const [kind,desc] of [['三遍扫描','wc 数行，awk 和 sort 去重，再用 awk 统计 5xx'],['一遍扫描','一次 awk，读到一行就同时更新三个计数']]){
+      for(const [kind,desc] of [['三遍统计','分别统计请求、独立 IP 和 5xx'],['单遍拆分','用 split 拆开日志前半段，再取 IP'],['单遍截取','找到第一个分隔符，只截取 IP']]){
         const box=add(flow,'div');
         add(box,'b','',kind);add(box,'p','',desc);
       }
@@ -88,13 +88,13 @@ window.mountExperiments = (parent, api) => {
     const timing=result||trials.at(-1);
     if(timing){
       const charts=add(output,'div','labCharts');
-      for(const [title,values,format] of [[result?'耗时中位数':'最近一轮耗时',[timing.three_us,timing.one_us],ms],
-           ['累计扫描的输入行数',[sample.rows*3,sample.rows],fmt]]){
+      for(const [title,values,format] of [[result?'耗时中位数':'最近一轮耗时',[timing.three_us,timing.split_us,timing.one_us],ms],
+           ['每轮扫描的输入行数',[sample.rows*3,sample.rows,sample.rows],fmt]]){
         const chart=add(charts,'figure','labChart');
         add(chart,'figcaption','',title);
-        for(let i=0;i<2;i++){
+        for(let i=0;i<3;i++){
           const line=add(chart,'div','labBar');
-          add(line,'span','',i?'一遍':'三遍');
+          add(line,'span','',['三遍统计','单遍拆分','单遍截取'][i]);
           add(add(line,'div','labTrack'),'i').style.width=(100*values[i]/Math.max(1,...values))+'%';
           add(line,'b','labNumber',format(values[i]));
         }
@@ -103,18 +103,21 @@ window.mountExperiments = (parent, api) => {
     if(trials.length){
       const wrap=add(output,'div','labScroll'),table=add(wrap,'table','labTimes');
       const heading=add(add(table,'thead'),'tr');
-      for(const h of ['实测轮次','三遍扫描','一遍扫描','总数、独立 IP、5xx'])add(heading,'th','',h);
+      for(const h of ['实测轮次','三遍统计','单遍拆分','单遍截取','总数、独立 IP、5xx'])add(heading,'th','',h);
       const body=add(table,'tbody');
       for(const t of trials){
         const r=add(body,'tr');
-        for(const v of ['第 '+t.round+' 轮',ms(t.three_us),ms(t.one_us),'一致'])add(r,'td','',v);
+        for(const v of ['第 '+t.round+' 轮',ms(t.three_us),ms(t.split_us),ms(t.one_us),'一致'])add(r,'td','',v);
       }
     }
     if(result){
       const finding=add(output,'div','labFinding');
-      const gain=100*(result.three_us-result.one_us)/Math.max(1,result.three_us);
-      add(finding,'strong','',Math.abs(gain)<.1?'两组耗时接近。':'一遍扫描耗时'+(gain>0?'减少 ':'增加 ')+Math.abs(gain).toFixed(1)+'%。');
-      add(finding,'span','','单次 awk 省去排序和额外进程，代价是要在内存里记住不同的 IP。扫描行数按输入计算，缓存会影响实际磁盘读取。');
+      const gain=100*(result.split_us-result.one_us)/Math.max(1,result.split_us);
+      const choices=[['三遍统计',result.three_us],['单遍拆分',result.split_us],['单遍截取',result.one_us]];
+      const fastest=choices.sort((a,b)=>a[1]-b[1])[0];
+      const delta=Math.abs(gain)<.1?'两种单遍写法耗时接近。':'同样只读一遍，截取 IP 比拆分字段耗时'+(gain>0?'少 ':'多 ')+Math.abs(gain).toFixed(1)+'%。';
+      add(finding,'strong','',choices[1][1]===fastest[1]?'有两种方法并列最快。':'本轮最快的是'+fastest[0]+'。');
+      add(finding,'span','',delta+'单遍用关联数组记住每个 IP，独立 IP 越多，占用的内存越大。');
     }
   }
   function draw(force=false){
@@ -127,8 +130,8 @@ window.mountExperiments = (parent, api) => {
     for(const [k,b] of Object.entries(tabs)){
       b.setAttribute('aria-pressed',String(k===active));b.disabled=busy;
     }
-    title.textContent=docker?'容器还在运行，网页就能打开吗？':'同一份日志，一遍能算完吗？';
-    context.textContent=docker?'在同镜像的隔离副本里移走报表再放回，正式服务不受影响。':'同一份快照，比较多命令管道与单次 awk。各预热一次，交替测三轮。';
+    title.textContent=docker?'容器还在运行，网页就能打开吗？':'日志只读一遍，就一定更快吗？';
+    context.textContent=docker?'在同镜像的隔离副本里移走报表再放回，正式服务不受影响。':'三种写法统计同一份日志。先核对结果，再比较三轮耗时的中位数。';
     if(select.dataset.kind!==active){
       select.replaceChildren(...options[active].map(([v,label])=>new Option(label,v)));
       select.dataset.kind=active;further.open=false;
@@ -139,7 +142,7 @@ window.mountExperiments = (parent, api) => {
     status.classList.toggle('hasError',job?.status==='error');
     status.textContent=job?.message||(busy?(docker?'正在读取隔离容器的健康记录…':'正在核对三项指标并计时…'):'');
     command.textContent='./lab.sh '+active+' '+selection[active];
-    method.textContent=docker?'用同一 Web 镜像启动无宿主端口、无项目挂载的临时容器。实验专用探针同时记录两个 URL，三次连续失败才标记 unhealthy。恢复由实验脚本放回文件完成。正式服务的健康检查只检查 /healthz。':'取所选行数范围内符合实验格式的访问记录，固定同一个输入文件。三遍法用 wc、awk、sort -u 和管道。一遍法用 awk 关联数组。计时包含进程开销，不包含准备快照的时间。';
+    method.textContent=docker?'用同一 Web 镜像启动无宿主端口、无项目挂载的临时容器。实验专用探针同时记录两个 URL，三次连续失败才标记 unhealthy。恢复由实验脚本放回文件完成。正式服务的健康检查只检查 /healthz。':'取所选行数范围内符合实验格式的访问记录，固定同一个输入文件。三遍法用 wc、awk 和 sort -u。两种单遍 awk 只改变取 IP 的方式。拆分用 split 切开前半段，截取用 index 和 substr 只取第一列。各预热一次，轮换顺序测三轮。计时含进程开销，不含快照准备。输入行数不代表物理读盘量。';
     output.replaceChildren();
     if(docker)dockerView(job);else shellView(job);
   }

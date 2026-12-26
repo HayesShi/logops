@@ -49,10 +49,20 @@ three_passes() {
     errors=$(awk -F'"' '$3 ~ /^[[:space:]]*5[0-9][0-9]([[:space:]]|$)/ {n++} END{print n+0}' "$sample") || return 1
     printf '%d %d %d\n' "$requests" "$ips" "$errors"
 }
-one_pass() {
+split_fields() {
     awk -F'"' '{
         split($1, fields, /[[:space:]]+/)
         if (!(fields[1] in seen)) { seen[fields[1]]=1; ips++ }
+        if ($3 ~ /^[[:space:]]*5[0-9][0-9]([[:space:]]|$)/) errors++
+    } END{print NR, ips+0, errors+0}' "$sample"
+}
+take_ip() {
+    awk -F'"' '{
+        p=index($1," ")
+        tab=index($1,"\t")
+        if (tab && (!p || tab<p)) p=tab
+        ip=p ? substr($1,1,p-1) : $1
+        if (!(ip in seen)) { seen[ip]=1; ips++ }
         if ($3 ~ /^[[:space:]]*5[0-9][0-9]([[:space:]]|$)/) errors++
     } END{print NR, ips+0, errors+0}' "$sample"
 }
@@ -61,14 +71,14 @@ measure() {
     start=${EPOCHREALTIME/./}
     value=$("$method") || fail '执行日志统计失败。'
     end=${EPOCHREALTIME/./}
-    [[ $value == "$reference" ]] || fail '两种方法的统计结果不一致。'
+    [[ $value == "$reference" ]] || fail '三种方法的统计结果不一致。'
     (( end >= start )) || fail '系统时钟发生变化，请重试。'
     timings[$method]=$((end-start))
 }
 median() { printf '%d\n' "$@" | sort -n | sed -n 2p; }
 shell_lab() {
-    local log=data/logs/access.log reference bytes requests ips errors i a b
-    local -a multi=() single=()
+    local log=data/logs/access.log reference bytes requests ips errors i a b c
+    local -a multi=() full=() direct=()
     local -A timings=()
     [[ -r $log && -f $log ]] || fail '请先初始化访问日志。'
     (( $(stat -Lc %s "$log") <= 134217728 )) || fail '实验日志请控制在 128 MiB 以内。'
@@ -79,35 +89,41 @@ shell_lab() {
     [[ -s $sample ]] || fail '找不到可统计的访问记录。'
     bytes=$(stat -c %s "$sample")
     reference=$(three_passes)
-    [[ $(one_pass) == "$reference" ]] || fail '预热结果不一致。'
+    [[ $(split_fields) == "$reference" && $(take_ip) == "$reference" ]] || fail '预热结果不一致。'
     read -r requests ips errors <<< "$reference"
     if (( json )); then
         printf '{"event":"sample","rows":%d,"ips":%d,"errors":%d,"bytes":%d}\n' "$requests" "$ips" "$errors" "$bytes"
     else
         printf '同一份日志  %d 条请求  %d 个独立 IP  %d 条 5xx\n' "$requests" "$ips" "$errors"
-        printf '两种方法各预热一次，交替运行三轮。下列时间单位为毫秒。\n'
+        printf '各预热一次，轮换顺序测三轮。单位为毫秒。\n三遍分别统计各项。单遍拆分用 split，单遍截取用 index 和 substr 提取 IP。\n'
     fi
     for i in 1 2 3; do
-        if (( i == 2 )); then measure one_pass; measure three_passes
-        else measure three_passes; measure one_pass; fi
+        case $i in
+            1) measure three_passes; measure split_fields; measure take_ip ;;
+            2) measure split_fields; measure take_ip; measure three_passes ;;
+            3) measure take_ip; measure three_passes; measure split_fields ;;
+        esac
         multi+=("${timings[three_passes]}")
-        single+=("${timings[one_pass]}")
+        full+=("${timings[split_fields]}")
+        direct+=("${timings[take_ip]}")
         if (( json )); then
-            printf '{"event":"trial","round":%d,"three_us":%d,"one_us":%d}\n' "$i" "${timings[three_passes]}" "${timings[one_pass]}"
+            printf '{"event":"trial","round":%d,"three_us":%d,"split_us":%d,"one_us":%d}\n' "$i" "${timings[three_passes]}" "${timings[split_fields]}" "${timings[take_ip]}"
         else
-            awk -v i="$i" -v a="${timings[three_passes]}" -v b="${timings[one_pass]}" \
-                'BEGIN{printf "第 %d 轮    三遍 %8.2f    一遍 %8.2f    三项一致\n",i,a/1000,b/1000}'
+            show_times "第 $i 轮" "${timings[three_passes]}" "${timings[split_fields]}" "${timings[take_ip]}"
         fi
     done
-    a=$(median "${multi[@]}"); b=$(median "${single[@]}")
+    a=$(median "${multi[@]}"); b=$(median "${full[@]}"); c=$(median "${direct[@]}")
     if (( json )); then
-        printf '{"event":"summary","three_us":%d,"one_us":%d}\n' "$a" "$b"
+        printf '{"event":"summary","three_us":%d,"split_us":%d,"one_us":%d}\n' "$a" "$b" "$c"
     else
-        awk -v a="$a" -v b="$b" -v n="$requests" 'BEGIN {
-            printf "中位数      三遍 %8.2f    一遍 %8.2f    三项一致\n",a/1000,b/1000
-            printf "逻辑输入行  三遍 %8d    一遍 %8d    不代表物理磁盘读取量\n",n*3,n
-        }'
+        show_times "中位数" "$a" "$b" "$c"
+        printf '每轮扫描输入行数  三遍 %d    两种单遍各 %d    不代表物理磁盘读取量\n' "$((requests*3))" "$requests"
     fi
+}
+show_times() {
+    awk -v label="$1" -v a="$2" -v b="$3" -v c="$4" 'BEGIN{
+        printf "%s  三遍 %7.2f  单遍拆分 %7.2f  单遍截取 %7.2f  三项一致\n", label,a/1000,b/1000,c/1000
+    }'
 }
 
 # The probe runs inside an isolated copy of our image. Record both endpoints from

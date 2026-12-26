@@ -34,7 +34,7 @@ def main():
         assert events[0]["rows"]==rows and events[0]["ips"]==48
         if rows==100000:
             assert events[0]["errors"]==24999
-        for col in ["three_us","one_us"]:
+        for col in ["three_us","split_us","one_us"]:
             assert statistics.median(t[col] for t in events[1:4])==events[-1][col]
         print(rows,events[-1], flush=True)
     for mode in ("short","long"):
