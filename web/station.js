@@ -247,6 +247,8 @@ function admin(){
 }
 function go(next,initialRequest=''){
  stop();automationPanel?.dispose();automationPanel=null;drag=null;tab=next;note.textContent='';work.replaceChildren();
+ root.classList.toggle('opsPage',next==='自动化运维');
+ root.scrollTop=0;
  root.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-pressed',b.textContent===tab));
  root.querySelector('nav button[aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});
  $s('.controls').hidden=!tracks.slice(0,3).includes(tab);

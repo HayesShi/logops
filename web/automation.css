@@ -217,16 +217,184 @@
 .station .nodeDrawer{padding:0 18px 12px}
 .station .nodeDrawer .automationInspectorHeader,.station .historyDrawer .automationHistoryHeader h3{display:none}
 .station .simpleGoals .automationRuntime,.station .simpleGoals .automationSample{display:none}
-.station .simpleGoals .automationGraph{padding:4px}
-.station .simpleGoals .automationFlow:has(.automationNode:nth-of-type(5)){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(142px,100%),1fr));gap:8px}
-.station .simpleGoals .automationFlow:has(.automationNode:nth-of-type(5)) .automationNode{min-width:0;max-width:none;width:100%}
-.station .simpleGoals .automationFlow:has(.automationNode:nth-of-type(5)) .automationEdge{display:none}
-.station .simpleGoals .automationReview p{line-height:1.75;overflow-wrap:anywhere}
-.station .simpleGoals .automationForm textarea{min-height:76px;font-size:15px;padding:13px 14px}
-.station .simpleGoals .automationComposer .automationPrimary{padding:12px 26px;font-size:15px;border-radius:5px}
 .station .simpleGoals .automationForm{margin-bottom:0}
-.station .simpleGoals .automationReview{margin:14px 0}
-.station .simpleGoals .automationLaneHead{margin:0 0 12px}
-.station .simpleGoals .automationTaskNotice:empty{display:none}
 .station .simpleGoals .automationLaneName b{display:none}
-.station .simpleGoals .automationTitle h2{font-size:20px}
+/* The workflow view is deliberately scoped to the automation tab. */
+.station.opsPage{
+  --violet:#6048db;--line:#e5e6ef;--ink:#1c2037;--muted:#71768d;
+  font-family:Inter,"PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
+  background:radial-gradient(ellipse 67% 400px at 74% 6%,#e7eaffaa,transparent),
+             radial-gradient(ellipse 52% 480px at 18% 15%,#f0ebff99,transparent),#f8f9fd;
+  color:var(--ink);overflow-x:hidden;
+}
+.station.opsPage>header{height:68px;padding:0 clamp(24px,4vw,86px);gap:clamp(18px,3.2vw,56px);background:#ffffffed;color:var(--ink);border-bottom:1px solid #e5e6f0}
+.station.opsPage>header b{display:flex;align-items:center;gap:11px;letter-spacing:.3px;font-size:17px}
+.station.opsPage>header i{font-size:0;display:inline-block;position:relative;width:26px;height:26px;margin:0;transform:skewX(-16deg);background:linear-gradient(90deg,#7561f5 0 24%,transparent 24% 38%,#5b48db 38% 62%,transparent 62% 76%,#9182ff 76%);border-radius:4px;clip-path:polygon(0 30%,24% 30%,24% 0,100% 0,100% 70%,76% 70%,76% 100%,0 100%)}
+.station.opsPage>header nav{gap:4px;align-items:center;scrollbar-width:none}
+.station.opsPage>header button{height:36px;padding:0 clamp(10px,1vw,18px);color:#64697f;border-radius:9px;box-shadow:none;font-size:14px}
+.station.opsPage>header button:hover{background:#f5f5fc;color:#3c3557}
+.station.opsPage>header button[aria-pressed=true]{color:#5942cc;background:#efedff;font-weight:600}
+.station.opsPage>header .who{color:var(--muted);font-size:13px}
+.station.opsPage>header .closeStation{font:24px/1 Arial;padding:0;width:34px;border:1px solid var(--line);color:#636b80;margin-left:-14px}
+.station.opsPage .stationBody{width:min(90%,1000px);margin:0 auto 60px}
+.opsPage .automationWorkspace{--ops-ink:var(--ink);--ops-muted:var(--muted);--ops-line:var(--line);--ops-blue:var(--violet);--ops-green:#148163;--ops-red:#c34349}
+.opsPage .automationHeader{position:relative;isolation:isolate;min-height:clamp(149px,21vh,202px);margin:0;padding:22px 0 8px}
+.opsPage .automationTitle{display:block;position:relative}
+.opsPage .simpleGoals .automationTitle h2{font-size:clamp(28px,3.2vw,37px);letter-spacing:.01em;line-height:1.35;font-weight:700}
+.opsPage .automationHeaderStatus{margin-top:11px;gap:11px;min-height:22px}
+.opsPage .automationHeaderStatus .automationSource{display:inline-flex;align-items:center;gap:9px;font-size:13px;line-height:22px;color:#626580}
+.opsPage .automationSource:before{content:'';width:7px;height:7px;border-radius:50%;background:#9399b1;box-shadow:0 0 0 4px #dfe3ef88;margin-left:4px}
+.opsPage .automationSource.online:before{background:#16aa7d;box-shadow:0 0 0 4px #d5f3e9}
+.opsPage .automationHeaderStatus button{padding:0 0 0 10px;border:0;border-left:1px solid #d3d4e3;border-radius:0;background:none;color:var(--violet);font-size:13px}
+.opsSkyline{position:absolute;z-index:-1;pointer-events:none;right:-18%;width:98%;height:100%;top:4%}
+.opsSkyline>svg{mask-image:linear-gradient(180deg,transparent,#000 18%,#000 86%,transparent)}
+.opsSkyline span{display:grid;place-items:center;position:absolute;transform:translate(-50%,-50%);width:43px;height:43px;border-radius:14px;color:#7562eb;background:linear-gradient(145deg,#fff,#faf9ff);border:1.5px solid white;box-shadow:0 7px 23px #6756cf20,0 2px 5px #5444b50e}
+.opsSkyline span:nth-of-type(2){background:linear-gradient(145deg,#927dff,#5541db);color:white;width:59px;height:59px;border-radius:19px;box-shadow:0 12px 29px #6450da43,0 0 0 6px #ffffff62}
+.opsSkyline span:nth-of-type(3){color:#5291e0}
+.opsSkyline span svg{width:53%;height:53%;stroke-width:1.7}
+.opsPage .hasResult .automationHeader{min-height:128px;padding:16px 0}
+.opsPage .hasResult .automationTitle h2{font-size:28px}
+.opsPage .hasResult .opsSkyline{height:126px}
+.opsPage .automationGrid,.opsPage .simpleGoals .automationGraph,.opsPage .automationLane{padding:0;border:0;background:none;overflow:visible}
+.opsPage .automationGraphHeader{border:0;min-height:36px;padding:0;margin-bottom:9px}
+.opsPage .automationGraphHeader h3{color:var(--muted);font-weight:500;font-size:13px}
+.opsPage .automationForm{margin:0;padding:0}
+.opsPage .automationForm .automationComposer{display:flex;flex-direction:column;gap:6px;background:#fff;padding:20px;border:1px solid #deddf0;border-radius:23px;box-shadow:0 12px 36px #44438d0a,0 3px 7px #3b396506;transition:border-color .2s,box-shadow .2s}
+.opsPage .automationComposer:focus-within{border-color:#a696f6;box-shadow:0 0 0 4px #8172ee10,0 10px 32px #5146ba10}
+.opsPage .simpleGoals .automationComposer textarea{font-family:inherit;font-size:16px;line-height:1.75;min-height:80px;max-height:226px;padding:2px 5px;resize:none;field-sizing:content;outline:none;box-shadow:none;border:0;background:#fff;color:var(--ink);cursor:text}
+.opsPage .automationComposer textarea::placeholder{color:#8f93a9}
+.opsPage .automationComposer textarea:focus{outline:0}
+.opsPage .hasResult .automationComposer{padding:13px 17px;gap:4px;border-radius:17px}
+.opsPage .hasResult .automationComposer textarea{min-height:52px;font-size:15px}
+.opsPage .automationComposer .automationActions{gap:16px;flex-wrap:nowrap}
+.opsPage .automationComposer .opsManualToggle,.opsPage .automationForm .opsExample,.opsPage .goalOptions .automationBack,.opsPage .opsAll{display:inline-flex;align-items:center;justify-content:center;gap:7px;font-size:13px;font-weight:500;background:transparent;border:0;color:#626980;border-radius:9px;padding:8px 11px;white-space:nowrap}
+.opsPage .automationComposer .opsManualToggle{margin-right:auto;background:#f4f5fa}
+.opsPage .opsManualToggle svg,.opsPage .opsExample svg,.opsPage .opsAll svg,.opsPage .goalOptions svg{width:16px;height:16px;stroke-width:1.85}
+.opsPage .automationComposer .opsManualToggle:is(:hover,[aria-expanded=true]),.opsPage .automationForm .opsExample:hover,.opsPage .opsAll:hover,.opsPage .goalOptions button:hover{background:#eeebff;color:var(--violet)}
+.opsPage .opsKeyTip{font-size:12px;color:#9094a9}
+.opsPage .simpleGoals .automationComposer .automationPrimary{border:0;min-height:42px;color:white;padding:0 21px;border-radius:13px;gap:10px;font-size:15px;background:linear-gradient(110deg,#7861f3,#5941d7);box-shadow:0 3px 9px #5746db26}
+.opsPage .automationComposer .automationPrimary svg{width:18px;height:18px}
+.opsPage .automationComposer .automationPrimary:disabled{opacity:.62;box-shadow:none}
+.opsPage .automationComposer .automationPrimary:enabled:hover{filter:brightness(1.08)}
+.opsSuggestions{display:flex;align-items:center;gap:9px;margin:17px 0 0;flex-wrap:wrap}
+.opsPage .automationForm .opsExample{border:1px solid #e3e4ef;background:#ffffffc9;border-radius:99px;padding:8px 15px;color:#545a72}
+.opsPage .opsExample svg{color:#7c64de}
+.opsPage .opsExample:nth-child(2) svg{color:#337fd7}
+.opsPage .opsExample:nth-child(3) svg{color:#b77430}
+.opsPage .automationForm>.manualPanel:not([open]){display:none}
+.opsPage .automationForm>.manualPanel[open],.opsPage .timedTask,.opsPage .automationDraft{background:white;border:1px solid var(--line);border-radius:16px;padding:16px 20px;margin:12px 0 0}
+.opsPage .automationForm>.manualPanel .automationActions{display:flex;gap:10px;align-items:center;margin-top:16px;padding-top:14px;border-top:1px solid var(--line);justify-content:flex-end}
+.opsPage .automationForm>.manualPanel .automationBack{display:inline-flex;gap:7px;align-items:center}
+.opsPage .manualPanel .automationBack svg{width:16px;height:16px}
+.opsPage .automationForm>.manualPanel button,.opsPage .automationConfirm button,.opsPage .automationGraphControls button,.opsPage .timedTask button{border-radius:9px;font-size:13px}
+.opsPage .automationForm>.manualPanel .automationPresets button,.opsPage .automationForm>.manualPanel .automationBack{padding:7px 12px;color:#524c6c;background:#f5f5fb;border:1px solid var(--line)}
+.opsPage .automationForm>.manualPanel .automationPresets button:hover,.opsPage .automationForm>.manualPanel .automationBack:hover{color:var(--violet);background:#efedff}
+.opsPage .automationForm .automationActions .automationOutline{color:var(--violet);border-color:#d7d0ff;background:#faf9ff}
+.opsPage .timedTask{background:#f0efff;color:#453492}
+.opsPage .timedTask strong{color:#5942cc}
+.opsPage .automationTaskNotice:not(:empty){margin:14px 4px 0}
+.opsPage .opsRecent{margin-top:clamp(30px,5.2vh,58px)}
+.opsPage .opsRecentTitle{display:flex;align-items:center;justify-content:space-between;margin:0 1px 11px}
+.opsPage .opsRecentTitle h3{font-size:17px;letter-spacing:.3px;font-weight:600}
+.opsPage .opsAll{flex-direction:row-reverse;gap:2px;padding:6px}
+.opsPage .opsAll[aria-expanded=true] svg{transform:rotate(-90deg)}
+.opsPage .opsRecentList,.opsPage .automationHistory,.opsPage .opsResult,.opsPage .automationInspector{background:white;border:1px solid var(--line);border-radius:18px;box-shadow:0 4px 12px #38386b04;overflow:hidden}
+.opsPage button.opsRecentRow{display:flex;width:100%;padding:16px 21px;text-align:left;align-items:center;gap:15px;background:white;border:0;border-radius:0;min-width:0}
+.opsPage .opsRecentRow+.opsRecentRow{border-top:1px solid #eff0f6}
+.opsPage .opsRecentRow:hover{background:#fafaff}
+.opsPage .opsRecentSymbol{display:grid;place-items:center;flex:none;width:39px;height:39px;color:#6355d9;background:#f1efff;border-radius:12px}
+.opsPage .opsRecentSymbol svg{width:19px;height:19px;stroke-width:1.85}
+.opsPage .opsRecentRow:nth-child(2) .opsRecentSymbol{background:#eaf3ff;color:#487ed0}
+.opsPage .opsRecentRow:nth-child(3) .opsRecentSymbol{background:#eaf7f5;color:#22877c}
+.opsPage .opsRecentText{display:grid;flex:1;min-width:0;gap:5px}
+.opsPage .opsRecentText b{font-size:14px;font-weight:550;color:#26293e;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.opsPage .opsRecentText small{color:#7f8499;font-size:12px;white-space:pre}
+.opsPage .opsRecentRow>svg{width:16px;height:16px;color:#a1a5b7}
+.opsPage .automationBadge{font-size:12px;font-weight:500}
+.opsPage .automationBadge.ok,.opsPage .automationBadge.healthy{color:#157d60}
+.opsPage .automationBadge .stateDot{width:6px;height:6px}
+.opsPage .historyDrawer,.opsPage .automationHistory{padding:0;margin:0}
+.opsPage .historyDrawer .automationHistoryHeader{min-height:48px}
+.opsPage .historyDrawer .automationHistoryScroll{overflow:auto}
+.opsPage .automationHistoryTable td{padding:13px 16px}
+.opsPage .automationJob small{display:none}
+.opsPage .opsResult{margin-top:20px;padding:23px 26px}
+.opsPage .opsResult .automationLaneHead{margin:0 0 14px;gap:8px}
+.opsPage .opsResult .automationLaneMeta{font-weight:550;font-size:13px;color:#6255bc}
+.opsPage .opsStepCount{font-size:12px;color:var(--muted)}
+.opsPage .opsResult .automationReview{border:0;padding:0;margin:0;background:transparent}
+.opsPage .opsResult .automationReview strong{color:var(--ink);font-size:18px;line-height:1.6}
+.opsPage .opsResult .automationReview p{font-size:14px;line-height:1.9;color:#454c65;margin:9px 0 0;white-space:pre-line;overflow-wrap:anywhere}
+.opsPage .opsResult .automationReview .goalProof{color:#535277;font-size:13px;font-weight:500}
+.opsPage .opsResultActions:has(.goalOptions[hidden]){display:none}
+.opsPage .opsResultActions .goalOptions{justify-content:flex-end;gap:6px;margin:15px 0 0}
+.opsPage .opsResultActions button{border:1px solid #e3e4ef;padding:7px 12px}
+.opsPage .opsResultActions button:first-child{color:var(--violet);background:#f5f3ff;border-color:#eeeaff}
+.opsPage .simpleGoals .automationFlow{display:flex;background:#f8f9fd;border:1px solid #eeeff5;border-radius:14px;align-items:stretch;min-height:0;margin:19px 0 0;padding:15px 12px;overflow:auto;scrollbar-width:thin;gap:0}
+.opsPage .simpleGoals button.automationNode{position:relative;align-items:center;justify-content:flex-start;min-width:99px;max-width:none;flex:1 0 99px;padding:6px 3px;gap:6px;background:transparent;box-shadow:none;border:0;border-radius:10px;color:var(--ink)}
+.opsPage .simpleGoals button.automationNode:hover{background:#fff}
+.opsPage .simpleGoals .automationNode[aria-pressed=true]{outline:1px solid #bcb1ff;background:white}
+.opsPage .automationNodeTop{justify-content:center;position:relative}
+.opsPage .automationNodeIndex{position:absolute;left:6%;top:0;color:#8c92a9;font-size:10px}
+.opsPage .automationNodeIcon{border:1px solid #e2e3ec;background:#fff;color:#636988;border-radius:12px;width:37px;height:37px;box-shadow:0 2px 4px #433a7210}
+.opsPage .automationNode.ok .automationNodeIcon{color:#6251d5;border-color:#dad6fa}
+.opsPage .automationNode.error .automationNodeIcon{color:#c14648;background:#fff2f1}
+.opsPage .automationNode.running .automationNodeIcon{background:var(--violet);color:white}
+.opsPage .automationNodeIcon svg{width:18px;height:18px}
+.opsPage .automationNode strong{color:#313751;white-space:normal;line-height:1.45;overflow-wrap:anywhere;font-size:12px;font-weight:550}
+.opsPage .automationNodeBottom{justify-content:center}
+.opsPage .automationNodeBottom .automationBadge,.opsPage .automationNodeBottom time{font-size:11px}
+.opsPage .automationEdge{align-self:flex-start;margin-top:24px;background:#ccd0e3;flex:0 0 12px}
+.opsPage .automationEdge.ok{background:#aaa4e8}
+.opsPage .automationEdge.ok:after{border-color:#aaa4e8}
+.opsPage .opsResult .automationEmpty{padding:7px;min-height:0}
+.opsPage .automationGrid .nodeDrawer{padding:6px 0;margin-top:3px}
+.opsPage .manualPanel summary{color:#656a83}
+.opsPage .automationInspector{padding:5px 8px 20px}
+.opsPage .automationCommand{background:#26293e;border-radius:9px}
+.opsPage .automationReceipt{border-radius:9px}
+.opsPage .automationConfirm{margin-top:14px}
+.opsPage .automationGraph{scroll-margin-top:20px}
+@media(max-width:960px){
+  .station.opsPage>header{height:auto;padding:13px 5% 8px;gap:7px 22px}
+  .station.opsPage>header nav{height:40px}
+  .station.opsPage>header button{height:33px}
+  .opsPage .automationHeader{min-height:143px}
+  .opsPage .opsSkyline{width:91%;right:-20%}
+  .opsPage .simpleGoals .automationFlow:has(.automationNode:nth-of-type(5)){display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+  .opsPage .automationFlow:has(.automationNode:nth-of-type(5)) .automationEdge{display:none}
+  .opsPage .simpleGoals button.automationNode{min-width:94px;flex-basis:94px}
+}
+@media(max-width:650px){
+  .station.opsPage .stationBody{width:92%}
+  .station.opsPage>header b{font-size:16px}
+  .station.opsPage>header button{padding:0 11px;font-size:13px}
+  .opsPage .automationHeader,.opsPage .hasResult .automationHeader{padding:15px 2px 7px;min-height:128px}
+  .opsPage .simpleGoals .automationTitle h2{font-size:26px}
+  .opsPage .opsSkyline{width:82%;right:-22%;height:90%;top:8%}
+  .opsPage .opsSkyline span{width:29px;height:29px;border-radius:10px}
+  .opsPage .opsSkyline span:nth-of-type(2){width:39px;height:39px;border-radius:12px}
+  .opsPage .automationForm .automationComposer{padding:13px;border-radius:18px}
+  .opsPage .simpleGoals .automationComposer textarea{min-height:82px;font-size:16px;resize:none}
+  .opsPage .opsKeyTip{display:none}
+  .opsPage .opsSuggestions{gap:5px;margin-top:12px}
+  .opsPage .automationForm .opsExample{padding:7px 9px;font-size:12px;gap:4px}
+  .opsPage .opsRecent{margin-top:25px}
+  .opsPage button.opsRecentRow{padding:13px;gap:10px}
+  .opsPage .opsRecentSymbol{width:31px;height:31px;border-radius:10px}
+  .opsPage .opsRecentRow>svg{display:none}
+  .opsPage .opsRecentText b{font-size:13px}
+  .opsPage .opsResult{padding:16px;margin-top:14px}
+  .opsPage .opsResult .automationReview strong{font-size:16px}
+  .opsPage .opsResult .automationReview p{font-size:14px}
+  .opsPage .simpleGoals .automationFlow:has(.automationNode:nth-of-type(3)){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(94px,100%),1fr));gap:6px;padding:8px}
+  .opsPage .automationFlow:has(.automationNode:nth-of-type(3)) .automationEdge{display:none}
+  .opsPage .automationNodeIndex{left:1%}
+  .opsPage .automationLaneOutcome{gap:7px}
+  .opsPage .automationHistoryScroll{max-height:60vh}
+}
+@media(max-width:380px){
+  .opsPage .automationForm .opsExample{border-radius:8px;padding:7px 5px}
+  .opsPage .opsSkyline span:not(:nth-of-type(2)){display:none}
+  .opsPage .opsRecentText small{font-size:11px}
+}

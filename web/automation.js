@@ -148,7 +148,7 @@ function goalBrief(job) {
 
 // Automation workbench: workflow graph, node inspector and execution history.
 window.mountAutomation = (container, api, notify, initialRequest = '') => {
-  const workspace = el('div', 'automationWorkspace');
+  const workspace = el('div', 'automationWorkspace simpleGoals');
   container.append(workspace);
   const add = (parent, tag, cls = '', text = '') => {
     const node = el(tag, cls, text);
@@ -200,9 +200,21 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
   const canPlan=()=>snapshot?.role==='管理员'||snapshot?.role==='演示员';
 
   const header=add(workspace,'div','automationHeader');
+  // The hero is decorative. All interactive controls are real HTML elements.
+  const skyline=add(header,'div','opsSkyline');
+  skyline.setAttribute('aria-hidden','true');
+  const lines=Array.from({length:32},(_,i)=>{
+    const t=i/31;
+    return '<path d="M0 '+(122-t*44)+' C160 '+(158-t*198)+' 233 '+(21+t*212)+' 415 '+(86-t*17)+' S658 '+(36+t*164)+' 783 '+(102-t*76)+' S925 '+(81-t*102)+' 1030 '+(20+t*54)+'"/>';
+  }).join('');
+  skyline.innerHTML='<svg viewBox="0 0 1030 190" preserveAspectRatio="none" width="100%" height="100%"><defs><linearGradient id="opsSky"><stop stop-color="#8d78f6" stop-opacity="0"/><stop offset=".36" stop-color="#a78eff" stop-opacity=".27"/><stop offset=".6" stop-color="#7362fa" stop-opacity=".55"/><stop offset=".86" stop-color="#61adff" stop-opacity=".37"/><stop offset="1" stop-color="#9492fd" stop-opacity="0"/></linearGradient></defs><g fill="none" stroke="url(#opsSky)" stroke-width=".95">'+lines+'</g></svg>';
+  for(const [symbol,x,y] of [['Activity',39,43],['Layers',57,38],['Database',74,45]]){
+    const orbit=add(skyline,'span');
+    orbit.style.left=x+'%';orbit.style.top=y+'%';orbit.innerHTML=icon(symbol);
+  }
   const title=add(header,'div','automationTitle');
   add(title,'h2','','自动化运维');
-  const headerStatus=add(header,'div','automationHeaderStatus');
+  const headerStatus=add(title,'div','automationHeaderStatus');
   const provider=add(headerStatus,'span','automationSource','连接中');
   const connectAI=btn(classroom?'如何连接':'连接 DeepSeek',()=>openKeys(),'automationBack');
   connectAI.hidden=true;
@@ -303,16 +315,28 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
   }
   const composer=add(form,'div','automationComposer');
   const question=add(composer,'textarea');
-  const placeholder='想让系统做什么？比如，帮我看看哪里出了问题，顺便查查报错最多的页面。';
+  const placeholder='说说你想做什么，比如「帮我看看网站为什么打不开」';
   question.placeholder=placeholder;
   question.maxLength=360; question.rows=2;question.disabled=true;
   question.value=initialRequest;
   question.setAttribute('aria-label','运维任务');
   const actionRow=add(composer,'div','automationActions');
+  const manualToggle=btn('手动编排',()=>{manualPanel.open=!manualPanel.open},'opsManualToggle','Layers');
+  actionRow.append(manualToggle);
+  const keyTip=add(actionRow,'span','opsKeyTip',/Mac/.test(navigator.platform)?'⌘ Enter':'Ctrl Enter');
+  keyTip.setAttribute('aria-hidden','true');
   const previewButton=add(actionRow,'button','automationPrimary','生成计划');
   previewButton.type='submit';previewButton.disabled=true;
   const autoButton=add(actionRow,'button','automationPrimary','AI 自动执行');
   autoButton.type='submit';autoButton.disabled=true;autoButton.hidden=true;
+  autoButton.innerHTML='<span>开始</span>'+icon('ArrowUpRight');
+  const autoCaption=autoButton.firstElementChild;
+  question.onkeydown=event=>{
+    if(event.isComposing||event.key!=='Enter'||!(event.ctrlKey||event.metaKey))return;
+    event.preventDefault();
+    const submit=revising?previewButton:autoButton;
+    if(!submit.disabled&&!submit.hidden)form.requestSubmit(submit);
+  };
   const timingBar=add(form,'div','timingBar');
   const timingMode=add(timingBar,'select');
   timingMode.setAttribute('aria-label','启动方式');
@@ -509,6 +533,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
   },'automationBack');
   goalActions.append(again,download,stop);
   function showGoal(job){
+    goalActions.hidden=!job?.adaptive;
     if(job?.source==='定时启动 · 全身体检'){
       const step=job.steps[0];
       summaryBox.hidden=false;
@@ -520,6 +545,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     summaryBox.hidden=!job?.adaptive;
     if(summaryBox.hidden)return;
     const active=job.status==='running';
+    goalActions.hidden=false;
     if(!active&&job.status==='blocked'&&!job.steps.length)manualPanel.open=false;
     const audit=goalAudit(job);
     summaryHead.textContent=originalGoal(job.goal);
@@ -595,16 +621,57 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
   for(const label of ['任务','开始时间','耗时','步骤','结果',''])add(tr,'th','',label);
   const historyRows=add(table,'tbody');
   const manualPanel=add(form,'details','manualPanel');
-  add(manualPanel,'summary','','手动编排');
-  manualPanel.append(tools,timingBar,permissions,editorButton);
+  manualPanel.id='opsManual';
+  manualToggle.setAttribute('aria-controls',manualPanel.id);
+  manualToggle.setAttribute('aria-expanded','false');
+  add(manualPanel,'summary','','手动编排').hidden=true;
+  manualPanel.ontoggle=()=>{
+    manualToggle.setAttribute('aria-expanded',String(manualPanel.open));
+    updateControls();
+  };
+  manualPanel.append(tools,timingBar,permissions);
   const manualActions=add(manualPanel,'div','automationActions');
-  manualActions.append(previewButton);
+  manualActions.append(editorButton,previewButton);
+  const shortcuts=add(form,'div','opsSuggestions');
+  for(const [label,symbol,example] of [
+    ['全面检查','ShieldCheck','展示一套完整的自动化运维全过程'],
+    ['追查报错','Search','从日志里找出哪个页面服务器报错最多，再查这个页面几点报错最多。'],
+    ['定时巡检','Timer','每十分钟做一遍全身体检']
+  ]){
+    shortcuts.append(btn(label,()=>{
+      clearFollow();
+      question.value=example;
+      question.dispatchEvent(new Event('input'));
+      question.focus();
+    },'opsExample',symbol));
+  }
+  const recentBox=add(workspace,'section','opsRecent');
+  const recentTitle=add(recentBox,'div','opsRecentTitle');
+  add(recentTitle,'h3','','最近任务');
+  const recentList=add(recentBox,'div','opsRecentList');
   const archivePanel=add(workspace,'details','manualPanel historyDrawer');
-  add(archivePanel,'summary','','执行历史');
+  add(archivePanel,'summary','','执行历史').hidden=true;
+  const seeAll=btn('全部记录',()=>{archivePanel.open=!archivePanel.open},'opsAll','ChevronRight');
+  recentTitle.append(seeAll);
+  recentBox.append(archivePanel);
+  archivePanel.ontoggle=()=>{
+    recentList.hidden=archivePanel.open;
+    recentTitle.firstChild.textContent=archivePanel.open?'执行历史':'最近任务';
+    seeAll.textContent=archivePanel.open?'收起':'全部记录';
+    seeAll.insertAdjacentHTML('afterbegin',icon('ChevronRight'));
+    seeAll.setAttribute('aria-expanded',String(archivePanel.open));
+  };
   archivePanel.append(history);
   const more=add(board,'details','manualPanel nodeDrawer');
   add(more,'summary','','节点详情');
   more.append(inspector);
+  more.ontoggle=()=>{if(snapshot&&!disposed)renderGraphs(true)};
+  workflowLane.insertBefore(form,workflowHead);
+  const resultBlock=add(workflowLane,'div','opsResult');
+  resultBlock.append(workflowHead,summaryBox,taskTimeline);
+  const resultActions=add(resultBlock,'div','opsResultActions');
+  resultActions.append(goalActions);
+  workflowLane.append(planActions);
   const editorHost=add(workspace,'div','automationEditorHost');editorHost.hidden=true;
 
   function closeEditor(){
@@ -617,7 +684,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     if(!canPlan()||editor||editorButton.disabled)return;
     const data=graphData();
     const graph=preview?.graph||data.workflow?.graph||null;
-    runtime.hidden=board.hidden=history.hidden=header.hidden=true;
+    recentBox.hidden=runtime.hidden=board.hidden=history.hidden=header.hidden=true;
     editorHost.hidden=false;
     editor=window.mountWorkflowEditor(editorHost,api,{
       graph,catalog:snapshot.catalog, workers:snapshot.workers,flows:snapshot.flows,
@@ -834,11 +901,14 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     }
     for(const [i,step] of steps.entries()) {
       const item=btn('',()=>{
-        selectedStep={lane,index:i};more.open=true;
+        const same=selectedStep.lane===lane&&selectedStep.index===i;
+        more.open=!(same&&more.open);
+        selectedStep={lane,index:i};
         renderGraphs(true);
+        if(more.open)more.scrollIntoView({behavior:'smooth',block:'nearest'});
       },'automationNode '+step.status);
       item.setAttribute('aria-label',step.title+' '+(names[step.status]||step.status));
-      item.setAttribute('aria-pressed',String(selectedStep.lane===lane&&selectedStep.index===i));
+      item.setAttribute('aria-pressed',String(more.open&&selectedStep.lane===lane&&selectedStep.index===i));
       const top=add(item,'span','automationNodeTop');
       const glyph=add(top,'span','automationNodeIcon');
       glyph.innerHTML=icon(icons[step.action]||'Terminal');
@@ -863,7 +933,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     if(!force&&current===lastGraphState?.key)return;
     lastGraphState={key:current,workflow};
     backLive.hidden=!data.historical;
-    graphTitle.textContent=data.historical?'历史执行 · '+data.historical.id.slice(0,8):'执行流程';
+    graphTitle.textContent=data.historical?'执行记录 · '+stamp(data.historical.started):'执行流程';
     recoveryMeta.textContent=data.recovery?'#'+data.recovery.id.slice(0,8):
       (snapshot?.recovery.enabled?'等待异常事件':'尚未启动');
     recoveryOutcome.replaceChildren();
@@ -874,6 +944,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     workflowMeta.textContent=preview&&!data.historical?preview.source:
       data.workflow?.source||'';
     workflowOutcome.replaceChildren();
+    if(workflow.length)add(workflowOutcome,'span','opsStepCount',workflow.length+' 步');
     if(preview&&!data.historical)badge(workflowOutcome,'waiting',needsReview?'上次计划':'待确认');
     else if(data.workflow){
       if(goalAudit(data.workflow).missing)badge(workflowOutcome,'blocked','行数未核实');
@@ -939,12 +1010,45 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     ].sort((a,b)=>b.started-a.started);
   }
 
+  function viewRecord(item){
+    if(busy||running)return;
+    selectedRun=item.id;
+    selectedStep={lane:item.kind,index:Math.max(0,item.steps.findIndex(step=>step.status==='error'))};
+    more.open=false;
+    renderGraphs(true);renderHistory();updateControls();
+    canvas.scrollIntoView({behavior:'smooth',block:'start'});
+  }
+
+  function renderRecent(items){
+    recentList.replaceChildren();
+    for(const item of items.slice(0,3)){
+      const row=btn('',()=>viewRecord(item),'opsRecentRow');
+      const first=item.steps[0]?.action;
+      const label=item.kind==='recovery'?'Web 自动恢复':item.adaptive?originalGoal(item.goal):
+        item.steps.map(s=>s.title).join(' → ')||'手动编排';
+      const glyph=item.kind==='recovery'?'RotateCw':item.source?.includes('定时')?'Timer':
+        item.steps.length>3?'Layers':icons[first]||'Activity';
+      add(row,'span','opsRecentSymbol').innerHTML=icon(glyph);
+      const text=add(row,'span','opsRecentText');
+      add(text,'b','',label).title=label;
+      const started=new Date(item.started*1000);
+      const date=started.toLocaleDateString('zh-CN',{month:'numeric',day:'numeric'});
+      const clock=started.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
+      add(text,'small','',date+' '+clock+'   ·   '+item.steps.length+' 步'+(item.ended?'   ·   '+duration(item.started,item.ended):''));
+      if(goalAudit(item).missing)badge(row,'blocked','行数未核实');
+      else badge(row,item.status);
+      row.insertAdjacentHTML('beforeend',icon('ChevronRight'));
+      recentList.append(row);
+    }
+  }
+
   function renderHistory() {
     for(const b of filters.children)b.setAttribute('aria-pressed',String(b.dataset.filter===historyFilter));
     const records=historyRecords().filter(item=>historyFilter==='all'||item.kind===historyFilter);
     const key=JSON.stringify([records.map(item=>[item.id,item.status,item.ended,item.steps.map(s=>s.status)]),selectedRun]);
     if(historyRows.dataset.key===key)return;
     historyRows.dataset.key=key;historyRows.replaceChildren();
+    renderRecent(historyRecords());
     if(!records.length){
       const row=add(historyRows,'tr');
       const cell=add(row,'td','automationHistoryEmpty','暂无执行历史');
@@ -963,13 +1067,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
       add(row,'td','automationMono',item.steps.filter(step=>step.status==='ok').length+'/'+item.steps.length);
       if(goalAudit(item).missing)badge(add(row,'td'),'blocked','行数未核实');
       else badge(add(row,'td'),item.status);
-      const open=btn('查看',()=>{
-        if(busy||running)return;
-        selectedRun=item.id;
-        selectedStep={lane:item.kind,index:Math.max(0,item.steps.findIndex(step=>step.status==='error'))};
-        renderGraphs(true);renderHistory();updateControls();
-        canvas.scrollIntoView({behavior:'smooth',block:'nearest'});
-      },'automationInspectLink','ArrowUpRight');
+      const open=btn('查看',()=>viewRecord(item),'automationInspectLink','ArrowUpRight');
       add(row,'td','automationRowAction').append(open);
     }
   }
@@ -992,7 +1090,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     timingBar.hidden=waiting();
     autoHint.hidden=true;
     workspace.classList.add('simpleGoals');
-    if(preview)manualPanel.open=true;
+    if(revising)manualPanel.open=true;
     composer.hidden=waiting();
     manualPanel.hidden=waiting();
     graphHeader.hidden=!selectedRun;
@@ -1004,9 +1102,18 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     if(!preview&&!selectedRun&&question.value.trim()){
       summaryBox.hidden=true;workflowHead.hidden=true;taskTimeline.hidden=true;more.hidden=true;
     }
+    resultBlock.hidden=workflowHead.hidden&&summaryBox.hidden&&taskTimeline.hidden;
     if(suggested&&timed&&manualPanel.open)timedTask.hidden=false;
     if(suggested&&timed)timedTask.textContent=snapshot.ai?'演示任务 · '+timedGoal:'离线演示 · 到点后执行项目巡检。';
-    autoButton.textContent=busy?'处理中…':'开始';
+    autoCaption.textContent=busy?'处理中…':'开始';
+    const hasResult=Boolean(!resultBlock.hidden||preview||waiting()||selectedRun);
+    workspace.classList.toggle('hasResult',hasResult);
+    shortcuts.hidden=hasResult||manualPanel.open||!canPlan()||Boolean(follow);
+    recentBox.hidden=Boolean(editor)||!recentList.childElementCount||waiting()||Boolean(selectedRun)||Boolean(preview);
+    for(const b of shortcuts.children)b.disabled=working;
+    for(const b of recentList.children)b.disabled=busy||running;
+    manualToggle.disabled=working||revising;
+    keyTip.hidden=revising||working;
     if(!manualPanel.open)timedTask.hidden=true;
     launchButton.textContent=timed?'确认定时':'执行计划';
     if(!timed)launchButton.insertAdjacentHTML('afterbegin',icon('Play'));
@@ -1059,6 +1166,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
       snapshot=value;
       syncSchedule(value);
       if(firstLoad&&!value.schedule?.run&&value.workflows[0]?.status!=='running')hiddenRun=value.workflows[0]?.id;
+      provider.classList.toggle('online',value.ai);
       provider.textContent=value.ai?'DeepSeek 已连接':'本机模式';
       connectAI.hidden=value.ai||!canPlan();
       sampled.textContent=value.runtime?.sampled?'采样 '+new Date(value.runtime.sampled*1000).toLocaleTimeString('zh-CN',{hour12:false}):'等待采样';
@@ -1069,7 +1177,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
       reason.textContent=(recovery.enabled?'监控已开启':'监控已关闭')+' · '+recovery.reason;
       if(recovery.enabled&&recovery.cooldown)reason.textContent+=' · 冷却 '+recovery.cooldown+'s';
       renderGraphs();renderHistory();updateControls();
-      if(firstLoad && initialRequest && canPlan())question.focus();
+      if(firstLoad && canPlan() && !question.disabled && (initialRequest||!matchMedia('(pointer:coarse)').matches))question.focus({preventScroll:true});
     }catch(error){
       if(!disposed){
         notify(error);
