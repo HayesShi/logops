@@ -1,0 +1,91 @@
+WSL Linux 隔离验收，Docker 26.1.5，Compose 2.39.4。端口 28746 仅供此副本使用。
+耗时从执行 ./deploy.sh 开始计，已备好两个基础镜像。
+
+=== 正常部署、故障告警、挂载与容器重启 ===
+Deployment time: 18 s
+db healthy
+web healthy
+nginx
+巡检通过：磁盘 2%，内存 6.4%，数据库正常，Web 运行于 127.0.0.1:28746。
+ Container opsproofjmdcz2uu-web-1  Stopping
+ Container opsproofjmdcz2uu-web-1  Stopped
+[2026-12-26 19:56:58 +0800] Web 容器未运行。
+[2026-12-26 19:56:59 +0800] web 健康检查未通过。
+[2026-12-26 19:56:59 +0800] 实际发布端口与 .env 不一致或尚未绑定。
+Web stopped, check.sh exit=1
+[2026-12-26 19:56:59 +0800] web 健康检查未通过。
+[2026-12-26 19:56:59 +0800] 实际发布端口与 .env 不一致或尚未绑定。
+ Container opsproofjmdcz2uu-db-1  Running
+ Container opsproofjmdcz2uu-db-1  Waiting
+ Container opsproofjmdcz2uu-db-1  Healthy
+ Container opsproofjmdcz2uu-web-1  Starting
+ Container opsproofjmdcz2uu-web-1  Started
+ Container opsproofjmdcz2uu-db-1  Waiting
+ Container opsproofjmdcz2uu-web-1  Waiting
+ Container opsproofjmdcz2uu-db-1  Healthy
+ Container opsproofjmdcz2uu-web-1  Healthy
+web
+bind  /root/opsproof.jmDcz2uu/conf → /etc/logops/conf  只读
+bind  /root/opsproof.jmDcz2uu/data/logs → /srv/logops/logs  只读
+bind  /root/opsproof.jmDcz2uu/out → /srv/logops/report  只读
+bind  /root/opsproof.jmDcz2uu/.logops/console → /run/logops  只读
+
+db
+volume  /var/lib/docker/volumes/opsproofjmdcz2uu_history/_data → /var/lib/postgresql/data  读写
+
+已记录重启前的 SHA-256 摘要：.logops/proof.sha256
+c556214f1960ff151d0ab2910eb805d443190a9a960a49f2057d2aca42da3a22  data/logs/access.log
+0dbba624737829bc02821a958ae044382ecaa1cb3c68ee0330464acf9f47c5d7  out/report.md
+7089bdef37e0242c0f03463d9e3d1a1e39823ff7a176b13aaa7640db43e68542  out/summary.csv
+3d789fe0c64b8a4f557b31545c0dcb73b8f31af7e8e098222a0742b28ca8c2ae  out/index.html
+bbb8c36070aed0c102285ffff0785dd8611037562b39cfe65099291774a200d1  PostgreSQL metrics
+ Container opsproofjmdcz2uu-web-1  Restarting
+ Container opsproofjmdcz2uu-db-1  Restarting
+ Container opsproofjmdcz2uu-db-1  Started
+ Container opsproofjmdcz2uu-web-1  Started
+ Container opsproofjmdcz2uu-db-1  Running
+ Container opsproofjmdcz2uu-web-1  Running
+ Container opsproofjmdcz2uu-db-1  Waiting
+ Container opsproofjmdcz2uu-db-1  Healthy
+ Container opsproofjmdcz2uu-web-1  Waiting
+ Container opsproofjmdcz2uu-db-1  Waiting
+ Container opsproofjmdcz2uu-db-1  Healthy
+ Container opsproofjmdcz2uu-web-1  Healthy
+data/logs/access.log: OK
+out/report.md: OK
+out/summary.csv: OK
+out/index.html: OK
+PostgreSQL metrics: OK
+校验通过，日志、三份报表和数据库指标表均与重启前一致。
+巡检通过：磁盘 2%，内存 6.2%，数据库正常，Web 运行于 127.0.0.1:28746。
+End of check
+
+=== 在单独的临时日志中测试 503 与 404 ===
+临时样例新增一行，原日志和在线报表保持原样。
+198.51.100.8 - - [01/Nov/2026:09:15:00 +0800] "GET /guide HTTP/1.1" 503 120 "-" "Challenge"
+请求总数  12 → 13  预期 +1  匹配
+独立 IP  12 → 13  预期 +1  匹配
+热门页面 /guide  2 → 3  预期 +1  匹配
+状态码 503  1 → 2  预期 +1  匹配
+时段 09:00  0 → 1  预期 +1  匹配
+5xx 明细  3 → 4  预期 +1  匹配
+临时样例新增一行，原日志和在线报表保持原样。
+198.51.100.8 - - [01/Nov/2026:23:15:00 +0800] "GET /guide HTTP/1.1" 404 120 "-" "Challenge"
+请求总数  12 → 13  预期 +1  匹配
+独立 IP  12 → 13  预期 +1  匹配
+热门页面 /guide  2 → 3  预期 +1  匹配
+状态码 404  1 → 2  预期 +1  匹配
+时段 23:00  0 → 1  预期 +1  匹配
+5xx 明细  3 → 3  预期 +0  匹配
+=== report.md 路径已是目录，摘录部署日志中的失败与回滚记录 ===
+out/report.md 是目录
+部署失败（生成报告并保存每日统计）。
+已恢复部署前运行的 Web 服务。
+=== 测试人员解除路径冲突并还原原文件后 ===
+data/logs/access.log: OK
+out/report.md: OK
+out/summary.csv: OK
+out/index.html: OK
+PostgreSQL metrics: OK
+校验通过，日志、三份报表和数据库指标表均与重启前一致。
+巡检通过：磁盘 2%，内存 6.4%，数据库正常，Web 运行于 127.0.0.1:28746。
