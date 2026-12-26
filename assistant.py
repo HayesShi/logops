@@ -9,6 +9,7 @@ from urllib.request import Request, urlopen
 from urllib.parse import urlsplit, parse_qs
 from workflows import linear_graph, validate_graph, graph_steps, valid_name, skip_reason
 from database import read_overview, read_rows, backup_inventory
+from experiments import Experiments
 import goal_agent
 import worker_catalog as wc
 
@@ -29,6 +30,7 @@ TASKS = {
 TASKS.update({k: (row[0], [], row[3]) for k, row in wc.READERS.items()})
 TASKS["acceptance"] = ("发布验收", [], r"发布验收|上线验收")
 lock=threading.Lock()
+experiments=Experiments(ROOT, lock)
 DEMO_ROLE = "演示员"
 DEMO_TASKS = {k: TASKS[k] for k in ("check", "report", "backup", "restore", "acceptance", *wc.READERS)}
 demo_library = {"workers": {}, "flows": {}}
@@ -621,6 +623,8 @@ def automation_action(payload, role, user):
         audit("拒绝自动化操作", "权限不足")
         return {"error": "权限不足"}
     action = payload.get("action")
+    if action in ("lab-run", "lab-status"):
+        return experiments.handle(payload, (role, user))
     if action == "index-test":
         return index_experiment(payload)
     if action == "auto" and not key:

@@ -21,6 +21,7 @@ let snapshot={role:'离线',alerts:[],limits:{'5xx':10},samples:[],logs:[]},days
 let automationPanel=null;
 const tracks=['故障回放','历史对比'];
 if(local)tracks.push('实时日志','告警','自动化运维','数据库');
+if(classroom)tracks.push('现场实验');
 if(local&&!classroom)tracks.push('规则','审计','成员');
 const add=(p,tag,cls,text)=>{const a=el(tag,cls,text);p.append(a);return a};
 const api=async (path,body)=>{
@@ -257,6 +258,7 @@ function go(next,initialRequest=''){
  if(tab==='故障回放'||liveMode())initChart();
  else if(tab==='历史对比')compare();
  else if(tab==='自动化运维')automationPanel=window.mountAutomation(work,api,fail,initialRequest);
+ else if(tab==='现场实验')automationPanel=window.mountExperiments(work,api);
  else if(tab==='数据库')automationPanel=window.mountDatabaseExplorer(work,api,fail,initialRequest);
  else admin();
 }

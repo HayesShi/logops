@@ -1,0 +1,56 @@
+.station .labView{color:#1b3047;max-width:1180px;margin:0 auto;font-size:14px}
+.station .labTop,.station .labSwitch,.station .labHead,.station .labForm,.station .labMeta,.station .labFinding{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.station .labTop,.station .labHead{justify-content:space-between}
+.station .labTop{margin:0 0 16px}
+.station .labTop h2,.station .labHead h3{font-size:22px;font-weight:650;margin:0;line-height:1.45}
+.station .labSwitch{gap:3px;padding:3px;background:#e6ecf3;border-radius:9px}
+.station .labTab{border:1px solid transparent;background:transparent;color:#415772;font-size:14px;border-radius:7px}
+.station .labTab[aria-pressed=true]{border-color:#dce2ec;background:#fff;color:#1b539b;box-shadow:0 1px 4px #1e3f6512;font-weight:650}
+.station .labPaper{background:white;border:1px solid #dbe3ec;border-radius:12px;padding:clamp(14px,2.2vw,30px)}
+.station .labIntro,.station .labDetails p{margin:5px 0 0;color:#526880;font-size:13px}
+.station .labForm{gap:9px}
+.station .labForm select,.station .labForm button{height:40px;font-size:14px}
+.station .labForm .labStart{background:#215eb3;color:white;min-width:112px;font-weight:600;border-color:#215eb3}
+.station .labForm .labStart:hover{background:#174b95}
+.station .labPaper :disabled{opacity:.67;cursor:wait}
+.station .labStatus:not(:empty){margin:14px 0 0;color:#315f9b;font-size:13px}
+.station .labStatus.hasError{color:#ab3727}
+.station .labOutput{margin:19px 0;border-top:1px solid #e3e9f2}
+.station .labMeta{font-variant-numeric:tabular-nums;gap:7px 22px;color:#485f78;margin:15px 0;font-size:13px}
+.station .labMeta b{margin-left:auto;color:#177263;font-weight:600}
+.station .labScroll{overflow:auto;border:1px solid #dfe7ef;border-radius:8px}
+.station .labScroll table{border:0;width:100%;text-align:left;border-collapse:collapse;font-size:13px;min-width:460px;margin:0}
+.station .labScroll .labTimeline{min-width:786px}
+.station .labScroll th,.station .labScroll td{white-space:nowrap;padding:11px 13px;border:0;border-bottom:1px solid #e6ebf2;text-align:left;color:#27425e}
+.station .labScroll tr:last-child td{border:0}
+.station .labScroll th{background:#f3f6fa;color:#50637b;font-weight:550}
+.station .labNumber,.station .labTimes td{font:14px/1.4 Consolas,"Microsoft YaHei UI",monospace}
+.station .labScroll .labEmpty{text-align:center;color:#667b92;padding:48px 0}
+.station .labScroll .labGood{color:#126c60}
+.station .labScroll .labBad{color:#ae421f;font-weight:bold}
+.station .labScroll .labDown td{background:#fff5ee}
+.station .labTag{font:600 13px Consolas,monospace;border-radius:5px;padding:4px 8px}
+.station .labTag.isOk{background:#e6f5ef;color:#18624c}
+.station .labTag.isBad{background:#ffe2d4;color:#9b3611}
+.station .labFinding{align-items:baseline;gap:5px 10px;background:#f0f5fc;color:#314d70;border-left:3px solid #2b64ab;padding:13px 17px;margin-top:16px;font-size:13px}
+.station .labFinding strong{color:#183f72;font-size:14px}
+.station .labDetails{color:#2a5791;font-size:13px;line-height:1.7}
+.station .labDetails summary{cursor:pointer;font-weight:600}
+.station .labDetails code{display:inline-block;margin:9px 0 3px;background:#16293d;color:#fff;padding:5px 12px;border-radius:5px}
+.station .labPreview,.station .labCharts{display:grid;gap:16px;grid-template-columns:repeat(2,minmax(0,1fr));margin:16px 0}
+.station .labPreview>div,.station .labChart{margin:0;padding:16px 18px;background:#f4f7fb;border-radius:9px}
+.station .labPreview p{margin:6px 0 0;color:#526680;font-size:13px}
+.station .labChart figcaption{font-weight:640}
+.station .labBar{display:grid;grid-template-columns:2.2em minmax(12px,1fr) 6.6em;gap:9px;margin-top:12px;align-items:center}
+.station .labBar b{text-align:right;white-space:nowrap}
+.station .labTrack,.station .labTrack i{display:block;height:13px;background:#e3eaf3;border-radius:3px}
+.station .labTrack i{background:#879ebc}
+.station .labBar:last-child i{background:#2667b8}
+@media(max-width:740px){
+  .station .labPreview,.station .labCharts{grid-template-columns:1fr}
+  .station .labSwitch{flex:1 0 100%}
+  .station .labTab{flex:1;padding:7px 4px;font-size:13px}
+  .station .labForm select{max-width:100%}
+  .station .labMeta b{margin-left:0}
+  .station .labScroll td,.station .labScroll th{padding:10px}
+}

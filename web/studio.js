@@ -274,6 +274,10 @@ if(local){
     testIndex.textContent='索引实测 ↗';
     testIndex.onclick=()=>window.openStation('数据库','index');
     $('#tasks').append(testIndex);
+    const experiment=document.createElement('button');
+    experiment.textContent='Shell 与 Docker 实测 ↗';
+    experiment.onclick=()=>window.openStation('现场实验');
+    $('#tasks').append(experiment);
   }
   const quickTasks=classroom?['检查服务','重新生成报告','全库备份','备份并恢复演练']:['检查服务','恢复服务','重启网页','重新生成报告','备份并恢复演练','七天归档','镜像对比'];
   for(const text of quickTasks){
