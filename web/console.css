@@ -413,6 +413,14 @@ body{color:var(--ink)}
 .dialog .askList button{border-bottom:1px solid #ebedef;background:none;border-radius:0;padding-inline:4px}
 .dialog .askList button:after{content:none}
 .dialog .routeTabs button[aria-pressed=true],.dialog .askList button:hover,.jumpLinks :is(a,button),.findList button[aria-selected=true]{background:#edf1f5;color:#2d4c6b}
+.dialog .toWorkflow,.dialog .planQuestion{margin-right:auto;display:inline-flex;align-items:center;gap:6px;background:#edf3fb;color:#1f507e;border-radius:5px;padding:6px 9px;line-height:1.4}
+.dialog .planQuestion{margin-left:auto;margin-right:0}
+.dialog .toWorkflow svg{width:15px;height:15px}
+.dialog .toWorkflow:hover,.dialog .planQuestion:hover{background:#dce9f8}
+.keySettings .enterDemo{color:white;border-color:#252b33;background:#252b33}
+.keySettings .enterDemo:hover{background:#434e5b}
+.keySettings .enterDemo:disabled{opacity:.65;cursor:wait}
+.keySettings [role="status"]:empty{display:none}
 @media(min-width:851px){.rail .dock button svg{display:none}.rail .dock button:last-child svg{display:none}.rail{gap:4vw}}
 @media(max-width:1160px){.tables{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:20px}.tables table :is(th,td){padding-inline:6px}.tables th[scope=row]:after{font-size:11px;margin-left:6px}}
 @media(max-width:960px){.tables{grid-template-columns:minmax(0,1fr)}}

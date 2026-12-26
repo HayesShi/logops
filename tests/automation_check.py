@@ -72,6 +72,77 @@ class WorkflowTests(unittest.TestCase):
             data = json.loads(app.state_path.read_text(encoding="utf8"))
             self.assertEqual(data["workflows"][0]["status"], "ok")
 
+    def test_plain_language_preview_and_revision(self):
+        original = "我怕哪天系统出问题，之前的数据就全没了。你帮我存一份，再试试看能不能找回来，别影响我现在用的。"
+        def preview(q, previous=None):
+            payload = {"action": "preview", "q": q, "previous": previous}
+            return app.automation_action(payload, "管理员", "管理员")
+
+        with patch.object(app, "run") as run:
+            first = preview(original)
+            self.assertEqual([s["action"] for s in first["steps"]], ["check", "backup", "restore"])
+            self.assertIn("本次新备份", first["steps"][-1]["effect"])
+            second = preview("去掉最后一步", first["token"])
+            self.assertEqual([s["action"] for s in second["steps"]], ["check", "backup"])
+            self.assertNotIn(first["token"], app.pending_plans)
+            third = preview("只保留备份", second["token"])
+            self.assertEqual([s["action"] for s in third["steps"]], ["backup"])
+            self.assertEqual([s["action"] for s in preview("不要重启服务，只读检查")["steps"]], ["check"])
+            self.assertEqual([s["action"] for s in preview("帮我存一份数据库")["steps"]], ["backup"])
+            self.assertEqual([s["action"] for s in preview("验证上次的备份，别覆盖原库")["steps"]], ["restore"])
+            with self.assertRaises(ValueError):
+                preview("用上次的备份覆盖原库")
+            self.assertNotIn("token", preview("帮我搞定"))
+            run.assert_not_called()
+
+    def test_distinct_plain_language_goals(self):
+        requests = [
+            ("看看多少人来过，大家都看了些啥", ["report"]),
+            ("网页打不开了，先别重启", ["check"]),
+            ("帮我整理一份访问报告", ["report"]),
+            ("先帮我看看哪儿有问题，再把这两天有多少人来过、大家都看了些啥，整理一份给我。"
+             "你帮我存一份，再找个别的地方试试看能不能找回来，别动我现在用的这份。",
+             ["check", "report", "backup", "restore"]),
+        ]
+        for question, actions in requests:
+            self.assertEqual(build_plan(question, app.TASKS)["actions"], actions)
+
+    def test_semantic_planning_and_clarification(self):
+        question = "上线前我想给自己留条后路，能帮忙吗？"
+        model = Mock(return_value={"content": json.dumps({"actions": ["backup"], "goal": "保存当前数据"})})
+        plan = build_plan(question, app.TASKS, "fixture", model)
+        self.assertEqual(plan["actions"], ["backup"])
+        self.assertEqual(plan["goal"], "保存当前数据")
+        self.assertEqual(json.loads(model.call_args.args[1][1]["content"])["question"], question)
+        model.return_value = {"content": '{"actions":[],"clarify":"哪一页打不开？"}'}
+        self.assertIn("clarify", build_plan("坏了", app.TASKS, "fixture", model))
+        for value in ('{"actions":["restart","backup"]}', '{"actions":["shell"]}', 'invalid'):
+            model.return_value = {"content": value}
+            plan = build_plan("帮我存一份，别重启服务", app.TASKS, "fixture", model)
+            self.assertEqual(plan["actions"], ["backup"])
+            self.assertIn("本机", plan["source"])
+        model.reset_mock()
+        with self.assertRaises(ValueError):
+            build_plan("sk-1234567890abcdef", app.TASKS, "fixture", model)
+        model.assert_not_called()
+
+    def test_classroom_can_preview_but_cannot_run_privileged_actions(self):
+        role = app.DEMO_ROLE
+        def demo(payload):
+            return app.automation_action(payload, role, role)
+
+        with patch.object(app, "run") as run:
+            self.assertIn("error", demo({"action": "recovery", "enabled": True}))
+            with self.assertRaises(ValueError):
+                demo({"action": "save-worker", "name": "发布", "actions": ["deploy"]})
+            with self.assertRaises(ValueError):
+                demo({"action": "graph-preview", "graph": app.linear_graph(["restart"], app.TASKS)})
+            preview = demo({"action": "preview", "q": "先检查网站，整理访问量，帮我存一份，再试试能不能找回来"})
+            self.assertEqual([s["action"] for s in preview["steps"]], ["check","report","backup","restore"])
+            with patch.object(app, "summary", return_value={"hourly_requests":{"00":12}}):
+                self.assertNotIn("workflow", app.ask("重启网页", read_only=True))
+            run.assert_not_called()
+
     def test_failed_and_unidentified_backups_stop_restore(self):
         for result in (SimpleNamespace(returncode=1, stdout=""),
                        SimpleNamespace(returncode=0, stdout="unexpected output")):

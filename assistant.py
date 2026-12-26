@@ -1,6 +1,6 @@
 import argparse, csv, getpass, json, os, re, secrets, shutil, subprocess, sys
 import time, threading, copy
-from automation import (BACKUP_ID, KEY_PATTERN, RecoverySupervisor, build_plan,
+from automation import (BACKUP_ID, EFFECTS, KEY_PATTERN, RecoverySupervisor, build_plan,
                         recover_web, requested_actions, order_actions)
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -25,6 +25,9 @@ TASKS = {
     "repair": ("恢复 Web 并复查", ["docker","compose","up","-d","--no-build","--pull","never","--wait","web"],r"修复|恢复服务|恢复网页|恢复web|拉起|启动服务"),
 }
 lock=threading.Lock()
+DEMO_ROLE = "演示员"
+DEMO_TASKS = {k: TASKS[k] for k in ("check", "report", "backup", "restore")}
+demo_library = {"workers": {}, "flows": {}}
 sample_lock=threading.Lock()
 live={}
 last_cpu=None
@@ -231,12 +234,13 @@ def chat(secret,messages,tools=None):
     with urlopen(req,timeout=35) as r:
         return json.load(r)["choices"][0]["message"]
 
-def ask(q):
+def ask(q, *, read_only=False):
     if KEY_PATTERN.search(q):
         return {"message": "请用密钥设置连接，不要在聊天框粘贴密钥。"}
     workers = state.get("workers", {})
-    if requested_actions(q, TASKS, workers):
-        return workflow_result(build_plan(q, TASKS, key, chat, workers))
+    explicit = [] if read_only else requested_actions(q, TASKS, workers)
+    if explicit:
+        return workflow_result({"actions": order_actions(explicit), "source": "助手快捷操作"})
 
     data = summary()
     if not key:
@@ -368,91 +372,132 @@ def automation_view(role):
         "db": observed.get("services", {}).get("db", "unknown"),
         "sampled": observed.get("time", observed.get("until")),
     }
+    catalog = DEMO_TASKS if role == DEMO_ROLE else TASKS
+    library = demo_library if role == DEMO_ROLE else state
     with guard:
+        workflows = state.get("workflows", [])
+        if role == DEMO_ROLE:
+            workflows = [w for w in workflows if all(s.get("action") in catalog for s in w["steps"])]
         return {
-            "role": role, "ai": bool(key) and role == "管理员",
+            "role": role, "ai": bool(key) and role in ("管理员", DEMO_ROLE),
             "runtime": runtime,
-            "catalog": [{"action": action, "title": values[0]} for action, values in TASKS.items()] if role != "访客" else [],
-            "workers": copy.deepcopy(state.get("workers", {})) if role != "访客" else {},
-            "flows": copy.deepcopy(state.get("flows", {})) if role != "访客" else {},
+            "catalog": [{"action": action, "title": values[0]} for action, values in catalog.items()] if role != "访客" else [],
+            "workers": copy.deepcopy(library.get("workers", {})) if role != "访客" else {},
+            "flows": copy.deepcopy(library.get("flows", {})) if role != "访客" else {},
             "recovery": live_recovery if role != "访客" else {
                 "enabled": live_recovery["enabled"], "reason": live_recovery["reason"]},
             "recoveries": copy.deepcopy(state.get("recoveries", [])) if role != "访客" else [],
-            "workflows": copy.deepcopy(state.get("workflows", [])) if role != "访客" else [],
+            "workflows": copy.deepcopy(workflows) if role != "访客" else [],
         }
 
 
+def preview_request(payload, user, catalog, library):
+    question = payload.get("q")
+    if not isinstance(question, str) or not 0 < len(question.strip()) <= 360:
+        raise ValueError("请输入任务内容")
+    parent = payload.get("previous")
+    with guard:
+        previous = None
+        if parent is not None:
+            entry = pending_plans.get(parent) if isinstance(parent, str) else None
+            if not entry or entry["owner"] != user or entry["expires"] <= time.monotonic():
+                raise ValueError("原计划已过期，请点新任务重新描述需求。")
+            previous = entry["plan"]
+        workers = copy.deepcopy(library.get("workers", {}))
+    # A slow model response must not block recovery, inspection or an ongoing job.
+    plan = build_plan(question, catalog, key, chat, workers, previous, live.get("services"))
+    if plan.get("clarify"):
+        return plan
+    plan.update(validate_graph(linear_graph(plan["actions"], catalog), catalog))
+    return keep_preview(plan, user, parent)
+
+
+def keep_preview(plan, user, parent=None):
+    with guard:
+        now = time.monotonic()
+        for token in list(pending_plans):
+            if pending_plans[token]["expires"] <= now:
+                del pending_plans[token]
+        if parent is not None and pending_plans.pop(parent, None) is None:
+            raise ValueError("原计划已失效，请重新生成。")
+        token = secrets.token_urlsafe(24)
+        if len(pending_plans) >= 20:
+            del pending_plans[next(iter(pending_plans))]
+        pending_plans[token] = {"owner": user, "expires": now + 300, "plan": plan}
+    steps = graph_steps(plan, TASKS)
+    for step in steps:
+        step["effect"] = EFFECTS[step["action"]]
+    if "restore" in plan["actions"]:
+        origin = "本次新备份" if "backup" in plan["actions"] else "最近一次已有备份"
+        steps[plan["actions"].index("restore")]["effect"] = "使用" + origin + "，" + EFFECTS["restore"]
+    return {"ok": True, "token": token, "source": plan["source"], "goal": plan.get("goal", ""),
+            "steps": steps, "graph": plan["graph"]}
+
+
 def automation_action(payload, role, user):
-    if role != "管理员":
+    if role not in ("管理员", DEMO_ROLE):
         audit("拒绝自动化操作", "权限不足")
         return {"error": "权限不足"}
     action = payload.get("action")
+    catalog = DEMO_TASKS if role == DEMO_ROLE else TASKS
+    library = demo_library if role == DEMO_ROLE else state
     if action == "recovery":
+        if role != "管理员":
+            return {"error": "自动恢复仅限本机管理员。"}
         updated = recovery.configure(payload.get("enabled"))
         audit("Web 自动恢复", "已开启" if updated["enabled"] else "已关闭")
         return {"ok": True, "recovery": updated}
     if action == "save-worker":
         name = valid_name(payload.get("name"))
         actions = payload.get("actions", [payload.get("worker_action")])
-        if (not isinstance(actions, list) or not 1 <= len(actions) <= len(TASKS)
-                or any(not isinstance(action, str) or action not in TASKS for action in actions)
+        if (not isinstance(actions, list) or not 1 <= len(actions) <= len(catalog)
+                or any(not isinstance(action, str) or action not in catalog for action in actions)
                 or len(set(actions)) != len(actions)):
             raise ValueError("请选择有效的 Worker 动作")
         actions = order_actions(actions)
         with guard:
-            workers = state.setdefault("workers", {})
+            workers = library.setdefault("workers", {})
             if len(workers) >= 30 and name not in workers:
                 raise ValueError("Worker 数量达到上限")
             workers[name] = {"actions": actions, "label": name}
             if len(actions) == 1:
                 workers[name]["action"] = actions[0]
-            save()
+            if library is state:
+                save()
         audit("保存自定义 Worker", name)
         return {"ok": True, "workers": copy.deepcopy(workers)}
     if action == "save-flow":
         name = valid_name(payload.get("name"))
-        graph = validate_graph(payload.get("graph"), TASKS)["graph"]
+        graph = validate_graph(payload.get("graph"), catalog)["graph"]
         with guard:
-            flows = state.setdefault("flows", {})
+            flows = library.setdefault("flows", {})
             if len(flows) >= 30 and name not in flows:
                 raise ValueError("工作流模板数量达到上限")
             flows[name] = graph
-            save()
+            if library is state:
+                save()
         audit("保存工作流", name)
         return {"ok": True, "graph": graph, "flows": copy.deepcopy(flows)}
-    if action not in ("preview", "graph-preview", "execute"):
+    if action == "preview":
+        return preview_request(payload, user, catalog, library)
+    if action == "graph-preview":
+        plan = {"source": "可视化编排", **validate_graph(payload.get("graph"), catalog)}
+        return keep_preview(plan, user)
+    if action != "execute":
         raise ValueError("未知操作")
     if not lock.acquire(False):
         return {"error": "已有运维任务运行中"}
     try:
-        now = time.monotonic()
-        for token in list(pending_plans):
-            if pending_plans[token]["expires"] <= now:
-                del pending_plans[token]
-        if action in ("preview", "graph-preview"):
-            if action == "preview":
-                q = payload.get("q")
-                if not isinstance(q, str) or not 0 < len(q) <= 360:
-                    raise ValueError("请输入任务内容")
-                plan = build_plan(q, TASKS, key, chat, state.get('workers', {}))
-                plan.update(validate_graph(linear_graph(plan["actions"], TASKS), TASKS))
-            else:
-                plan = {"source": "可视化编排", **validate_graph(payload.get("graph"), TASKS)}
-            token = secrets.token_urlsafe(24)
-            if len(pending_plans) >= 20:
-                del pending_plans[next(iter(pending_plans))]
-            pending_plans[token] = {
-                "owner": user, "expires": now + 300, "plan": plan,
-            }
-            return {"ok": True, "token": token, "source": plan["source"],
-                    "steps": graph_steps(plan, TASKS), "graph": plan["graph"]}
         token = payload.get("token")
         if not isinstance(token, str):
             raise ValueError("计划标识无效")
-        entry = pending_plans.get(token)
-        if not entry or entry["owner"] != user:
-            return {"error": "计划已失效，请重新生成"}
-        del pending_plans[token]
+        with guard:
+            entry = pending_plans.get(token)
+            if not entry or entry["owner"] != user or entry["expires"] <= time.monotonic():
+                return {"error": "计划已失效，请重新生成"}
+            if any(action not in catalog for action in entry["plan"]["actions"]):
+                return {"error": "此会话无权执行该计划"}
+            del pending_plans[token]
         return workflow_result(entry["plan"])
     finally:
         lock.release()
@@ -480,7 +525,7 @@ def identity(path):
 def station(role,user):
     with guard:
         return dict(role=role,user=user,limits=state["limits"],alerts=state["alerts"][:],samples=samples[:],
-                    logs=recent[-50:],audit=state["audit"][:] if role!="访客" else [],
+                    logs=recent[-50:],audit=state["audit"][:] if role in ("管理员","运维员") else [],
                     grants=list(grants.values()) if role=="管理员" else [],ai=bool(key))
 
 def change(payload,role,user):
@@ -528,6 +573,9 @@ def database_query(sql, variables):
 
 
 class Handler(BaseHTTPRequestHandler):
+    def session(self):
+        return identity(self.path)
+
     def log_message(self,*args):pass
     def send(self,data,mime="application/json"):
         if not isinstance(data,bytes):data=json.dumps(data).encode()
@@ -541,7 +589,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
     def do_GET(self):
-        base,role,user=identity(self.path)
+        base,role,user=self.session()
         if self.headers.get("Host")!=host or not role:
             return self.send_error(404)
         parts = urlsplit(self.path[len(base):])
@@ -584,7 +632,7 @@ class Handler(BaseHTTPRequestHandler):
         if name=="station":return self.send(station(role,user))
         if name=="automation":return self.send(automation_view(role))
         if name=="progress" and role=="访客":return self.send([])
-        if name=="metrics":return self.send({**monitor(),"ai":bool(key) and role=="管理员"})
+        if name=="metrics":return self.send({**monitor(),"ai":bool(key) and role in ("管理员", DEMO_ROLE)})
         if name=="history":return self.send(history())
         if name=="progress":return self.send(list(steps))
         if name not in FILES:return self.send_error(404)
@@ -594,7 +642,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send(content,{"index.html":"text/html","summary.csv":"text/csv","report.md":"text/plain"}[path.name])
     def do_POST(self):
         global key
-        base,role,user=identity(self.path)
+        base,role,user=self.session()
         actor.name=user
         route=self.path[len(base):]
         if (not role or route not in ("task","connect","station","diagnose","automation") or self.headers.get("Host")!=host or
@@ -605,6 +653,8 @@ class Handler(BaseHTTPRequestHandler):
             if not 0<size<=(24576 if route=="automation" else 4096):raise ValueError()
             payload=json.loads(self.rfile.read(size))
             if not isinstance(payload, dict):raise ValueError()
+            if role == DEMO_ROLE and route not in ("automation", "task", "diagnose"):
+                return self.send_error(403)
             if route=="station":return self.send(change(payload,role,user))
             if route=="automation":
                 try:
@@ -613,7 +663,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send({"error": str(err)})
                 except Exception:
                     return self.send({"error": "自动化操作失败，请检查任务记录"})
-            if role=="访客" or (role!="管理员" and route!="task"):
+            if role=="访客" or (role=="运维员" and route!="task"):
                 audit("拒绝 "+route,"拒绝")
                 return self.send({"message":"权限不足"})
             q=payload["q"]
@@ -639,6 +689,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError()
                 key=q
                 return self.send({"message":"已连接 DeepSeek","ok":True})
+            if role == DEMO_ROLE:
+                return self.send(ask(q, read_only=True))
             steps.clear()
             if role=="运维员":
                 commands={"检查服务":"check","重新生成报告":"report","备份并恢复演练":"backup","重启网页":"restart","恢复服务":"repair","同步入库":"sync","轮转":"rotate","七天归档":"rotate","镜像对比":"compare"}

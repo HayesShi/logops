@@ -195,14 +195,15 @@ if (codes.length > 1) {
 }
 
 
-// 静态版只操作页面。只有从本机助手启动的页面才有任务通道。
+// The classroom server marks a report only after the browser is paired.
 const panel=document.createElement('aside');
 panel.className='helper';
 panel.innerHTML='<button class="orb" aria-label="打开日志助手" aria-expanded="false"><i></i></button><div class="dialog" role="dialog" aria-label="日志助手" hidden><div class="head"><b>巡检助手</b><small></small><button aria-label="关闭">×</button></div><div class="messages" role="log"></div><div class="tips"></div><form class="prompt"><input maxlength="360" aria-label="输入问题" placeholder="想查什么？" autocomplete="off"><button aria-label="发送">↑</button></form></div>';
 document.body.append(panel);
 const dialog=$('.dialog'),orb=$('.orb'),field=$('.dialog input');
-const local=location.protocol==='http:'&&location.hostname==='127.0.0.1'&&/^\/agent\/[a-zA-Z0-9_-]{32,}\/$/.test(location.pathname);
-$('.head small').textContent=local?(document.documentElement.dataset.ai==='on'?'DeepSeek':'本机任务'):'离线看板';
+const classroom=document.documentElement.dataset.classroom==='on' && /^https?:$/.test(location.protocol);
+const local=classroom||(location.protocol==='http:'&&location.hostname==='127.0.0.1'&&/^\/agent\/[a-zA-Z0-9_-]{32,}\/$/.test(location.pathname));
+$('.head small').textContent=local?'连接中':'离线看板';
 function openPanel(show){
   document.body.classList.toggle('chatting',show);
   document.querySelector('[data-id="bot"]')?.setAttribute('aria-expanded',String(show));

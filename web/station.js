@@ -19,11 +19,13 @@ const demo=Array.from({length:96},(_,i)=>{
 let frame=[],logFrame=[];
 let snapshot={role:'离线',alerts:[],limits:{'5xx':10},samples:[],logs:[]},days={},uploaded={},tab='',rows=[],left=0,right=0,focus=0,timer,drag=null,ready=false;
 let automationPanel=null;
-const tracks=['故障回放','历史对比',...(local?['实时日志','告警','自动化运维','数据库','规则','审计','成员']:[])];
+const tracks=['故障回放','历史对比'];
+if(local)tracks.push('实时日志','告警','自动化运维','数据库');
+if(local&&!classroom)tracks.push('规则','审计','成员');
 const add=(p,tag,cls,text)=>{const a=el(tag,cls,text);p.append(a);return a};
 const api=async (path,body)=>{
- const res=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'});
- if(!res.ok)throw Error('无法读取数据，请检查本机服务与访问权限');
+ const res=await dashboardRequest(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'});
+ if(!res.ok)throw Error('无法读取数据，请检查服务与访问权限');
  const result=await res.json();if(result.error)throw Error(result.error);return result;
 };
 const fail=e=>note.textContent=e.message;
@@ -178,14 +180,14 @@ function refresh(){
    if(top)add(diag,'div','leadPath',top[0]+' · '+fmt(top[1])+' 次 5xx');
  }
 
- if(local&&snapshot.role==='管理员'&&n){
+ if(local&&(snapshot.role==='管理员'||snapshot.role==='演示员')&&n){
   const ai=btn('AI 诊断 ↗',async()=>{
-   if(!snapshot.ai){root.close();$('.apiEntry').click();return}
+   if(!snapshot.ai){openKeys();return}
    ai.disabled=true;
    try{const r=await api('diagnose',{q:JSON.stringify([n,c,e,right-left+1])});add(diag,'p','',r.message)}
    catch(err){fail(err)}finally{ai.disabled=false}
   });
-  ai.title='仅发送请求数、4xx、5xx 和时段数';if(!snapshot.ai)ai.textContent='连接 AI ↗';
+  ai.title='仅发送请求数、4xx、5xx 和时段数';if(!snapshot.ai)ai.textContent=classroom?'DeepSeek 连接说明':'连接 AI ↗';
   diag.append(ai);
  }
  $s('.brief').onclick=()=>{
@@ -227,7 +229,7 @@ async function change(payload){
 function admin(){
  const {role,alerts,limits,audit,grants}=snapshot;
  if(tab==='告警'){
- table(['触发时间','监控项','触发值','状态','处理人','操作 / 恢复时间'],alerts.map(a=>[date(a.start),a.k,a.desc,a.status,a.owner||'—',a.end?date(a.end):role==='访客'||a.status==='处理中'?'等待指标恢复':btn(a.status==='待确认'?'确认':'开始处理',()=>change({action:a.status==='待确认'?'ack':'work',id:a.id}))]));
+ table(['触发时间','监控项','触发值','状态','处理人',classroom?'恢复时间':'操作 / 恢复时间'],alerts.map(a=>[date(a.start),a.k,a.desc,a.status,a.owner||'—',a.end?date(a.end):classroom||role==='访客'||a.status==='处理中'?'等待指标恢复':btn(a.status==='待确认'?'确认':'开始处理',()=>change({action:a.status==='待确认'?'ack':'work',id:a.id}))]));
  }else if(tab==='规则'){
  const form=add(work,'form','rules');add(form,'h3','','实时告警阈值');
  for(const [k,v] of Object.entries(limits)){const l=add(form,'label','',k+(k==='请求'?' / 采样周期':' / %'));const input=add(l,'input');Object.assign(input,{name:k,value:v,type:'number',required:true,min:1,max:k==='请求'?100000:100,disabled:role!=='管理员'})}
@@ -243,21 +245,25 @@ function admin(){
  table(['成员','角色','到期时间','操作'],grants.map(g=>[g.name,g.role,date(g.expires),btn('撤销',()=>change({action:'revoke',id:g.id}))]));
  }
 }
-function go(next){
+function go(next,initialRequest=''){
  stop();automationPanel?.dispose();automationPanel=null;drag=null;tab=next;note.textContent='';work.replaceChildren();
  root.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-pressed',b.textContent===tab));
  root.querySelector('nav button[aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});
  $s('.controls').hidden=!tracks.slice(0,3).includes(tab);
  picker.hidden=$s('.upload').hidden=liveMode();$s('.brief').hidden=tab==='历史对比';
  $s('.origin').textContent=liveMode()?'约 5 秒采样 · UTC':'';
- if(tab==='故障回放'||liveMode())initChart();else if(tab==='历史对比')compare();else if(tab==='自动化运维')automationPanel=window.mountAutomation(work,api,fail);else if(tab==='数据库')automationPanel=window.mountDatabaseExplorer(work,api,fail);else admin();
+ if(tab==='故障回放'||liveMode())initChart();
+ else if(tab==='历史对比')compare();
+ else if(tab==='自动化运维')automationPanel=window.mountAutomation(work,api,fail,initialRequest);
+ else if(tab==='数据库')automationPanel=window.mountDatabaseExplorer(work,api,fail);
+ else admin();
 }
-async function selectStation(name){
+async function selectStation(name,initialRequest=''){
  if(local&&!ready&&['故障回放','历史对比'].includes(name)){
   try{days=await api('days');options('all');ready=true}
   catch(error){fail(error)}
  }
- go(name);
+ go(name,initialRequest);
 }
 for(const name of tracks)$s('nav').append(btn(name,()=>selectStation(name)));
 picker.onchange=()=>go(tab);
@@ -293,12 +299,12 @@ async function loadFile(f){
 file.onchange=()=>loadFile(file.files[0]);
 document.addEventListener('dragover',e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault()});
 document.addEventListener('drop',async e=>{if(!e.dataTransfer.files.length)return;e.preventDefault();const f=e.dataTransfer.files[0];if(!root.open)await openStation('');loadFile(f)});
-window.openStation=async(q='')=>{
+window.openStation=async(q='',initialRequest='')=>{
  if(!root.open)root.showModal();
  const name=tracks.find(t=>q.includes(t))||(/自动恢复|故障自愈|任务编排|工作流编辑/.test(q)?'自动化运维':/权限/.test(q)?'成员':/阈值/.test(q)?'规则':tracks[0]);
  try{
  if(local)await update();
- await selectStation(tracks.includes(name)?name:tracks[0]);if(/导入|上传/.test(q))file.click();
+ await selectStation(tracks.includes(name)?name:tracks[0],initialRequest);if(/导入|上传/.test(q))file.click();
  }catch(e){go('故障回放');fail(e)}
 };
 $s('.closeStation').onclick=()=>root.close();root.onclose=()=>{stop();automationPanel?.dispose();automationPanel=null};

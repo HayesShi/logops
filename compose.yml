@@ -12,11 +12,12 @@ services:
       db:
         condition: service_healthy
     ports:
-      - "127.0.0.1:${WEB_PORT:?run ./init.sh first}:${APP_PORT}"
+      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:?run ./init.sh first}:${APP_PORT}"
     volumes:
       - ./conf:/etc/logops/conf:ro
       - ./data/logs:/srv/logops/logs:ro
       - ./out:/srv/logops/report:ro
+      - ./.logops/console:/run/logops:ro
     networks:
       - logops
     healthcheck:

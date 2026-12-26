@@ -171,7 +171,7 @@ add('分析','correlation','流量与错误相关吗？',()=>{
   return d?'24 个时段的请求量与 5xx 次数的皮尔逊相关系数为 **'+(dot(a,b)/d).toFixed(3)+'**。\n\n'+hourTable([hPeak,fPeak,rPeak])+'\n\n相关性不能证明因果。这里比较的是错误次数，排查时也要看每小时的错误率。':'至少一列没有变化，无法计算相关系数。';
 },['trend','heat']);
 add('分析','paths','热门路径',()=>urls.length?mdTable(['路径','请求','占比'],urls.slice(0,5).map(r=>[r.cells[0].textContent.replace(/[^\p{L}\p{N}./_-]/gu,c=>encodeURIComponent(c).replaceAll('|','%7C')),r.cells[1].textContent,r.cells[2].textContent])):'没有可展示的 URL。',['urls','csv']);
-const routeLabels={home:'概览',analysis:'趋势',errors:'错误日志',host:'运维',reports:'报告',bot:'助手'};
+const routeLabels={home:'概览',analysis:'趋势',errors:'错误日志',host:'运维',workflow:'编排',reports:'报告',bot:'助手'};
 const rail=el('aside','rail');
 rail.append($('.product'),dock);
 document.body.prepend(rail);
@@ -324,13 +324,30 @@ tips.append(grouping,askList);
 const tools=el('div','chatTools');
 const reset=btn('新对话',()=>{if(!field.disabled){stream.replaceChildren();previousHour=null;dialog.classList.remove('hasMessages');setGroup('分析');groupOrigin()}},'resetChat');
 const widen=btn('展开',()=>{widen.textContent=dialog.classList.toggle('wide')?'收起':'展开'},'wideChat');
+function planFromChat(query){
+  if(/sk-[A-Za-z0-9_-]{10,}/.test(query)){
+    field.value='';
+    openKeys();
+    return;
+  }
+  openPanel(false);
+  window.openStation('自动化运维',query);
+}
+if(classroom){
+  const plan=btn('转到任务编排',()=>planFromChat(field.value.trim()),'toWorkflow','Layers');
+  plan.title='把输入框中的原话带到编排页，先预览计划';
+  tools.append(plan);
+}
 tools.append(reset,widen);dialog.insertBefore(tools,stream);
 const methods=[
  ['查看趋势','trend'],['错误日志','errors'],['热门路径','urls'],['状态码分布','status'],['错误率热力图','heat'],['双语报告','reports'],['下载报表','export'],
  ...(local?[['主机负载','host'],['数据库状态','db'],['访问日志','logs'],['历史快照','archive']]:[])
 ];
 for(const [label,id] of methods)add('定位','go'+id,label,'',[id]);
-if(local)for(const text of ['检查服务','重新生成报告','备份并恢复演练','镜像对比','七天归档','恢复服务'])add('操作','op'+text,text,'');
+if(local){
+  const operations=classroom?['检查服务','重新生成报告','全库备份','备份并恢复演练']:['检查服务','重新生成报告','备份并恢复演练','镜像对比','七天归档','恢复服务'];
+  for(const text of operations)add('操作','op'+text,text,'');
+}
 function setGroup(name){
   for(const b of grouping.children)b.setAttribute('aria-pressed',String(b.textContent===name));
   askList.replaceChildren();
@@ -343,7 +360,7 @@ function setGroup(name){
 for(const name of groups.keys())grouping.append(btn(name,()=>setGroup(name)));
 setGroup('分析');
 const mark=el('span','origin','本地计算');grouping.append(mark);
-function groupOrigin(){mark.textContent=grouping.querySelector('[aria-pressed=true]').textContent==='操作'?'执行任务':'本机处理'}
+function groupOrigin(){mark.textContent=grouping.querySelector('[aria-pressed=true]').textContent==='操作'?(classroom?'预览计划':'执行任务'):'本机处理'}
 grouping.addEventListener('click',groupOrigin);
 function preset(id){
   const a=answers[id];if(field.disabled)return;
@@ -435,13 +452,19 @@ async function localReply(info){
 }
 async function ask(q,task=false,explicit=''){
   if(!q||field.disabled)return;
-  if(/sk-[A-Za-z0-9_-]{10,}/.test(q)){field.value='';say('请在密钥设置中连接。');return}
+  if(/sk-[A-Za-z0-9_-]{10,}/.test(q)){field.value='';openKeys();return}
+  if(classroom&&task)return planFromChat(q);
+  if(classroom&&/操作审计|配置阈值|用户权限|自动恢复|故障自愈/.test(q)){
+    say(q,true);field.value='';
+    finish(say(''),'课堂演示支持查看告警和故障回放。可在编排页预览巡检、生成报告、备份和恢复演练。');
+    return;
+  }
   if(/事件中心|告警中心|故障回放|时间线回放|操作审计|配置阈值|历史对比|导入日志|上传日志|用户权限|实时日志流|自动化运维|自动恢复|故障自愈|任务编排|工作流编辑|数据库浏览|数据库管理|查看数据表/.test(q)){
     field.value='';openPanel(false);window.openStation(q);return;
   }
   const info=analyzeQuery(q);
   const search=/去看|看一下|打开|跳转|定位|在哪|带我|看看|查看|给我看|显示|找|切到|筛选|搜|转到|进入|前往/.test(q);
-  const action=task||(!search&&!/如何|怎么|为什么|什么是|不要|别|取消|[?？]/.test(q)&&/检查服务|执行巡检|巡检一下|运行巡检|备份|恢复演练|重新生成|生成(?:运维|日志|统计)?报告|更新报告|刷新报|镜像对比|轮转|归档|重启|执行部署|恢复服务|修复服务|同步入库|执行.*Worker/.test(q));
+  const action=!classroom&&(task||(!search&&!/如何|怎么|为什么|什么是|不要|别|取消|[?？]/.test(q)&&/检查服务|执行巡检|巡检一下|运行巡检|备份|恢复演练|重新生成|生成(?:运维|日志|统计)?报告|更新报告|刷新报|镜像对比|轮转|归档|重启|执行部署|恢复服务|修复服务|同步入库|执行.*Worker/.test(q)));
   const route=explicit||info.route||'';
   const routeName=route.split(':')[0];
   const direct=(!action&&routeName==='reports')||!!explicit||(!action&&routeName==='city'&&info.h!==null&&!/分析|解释|原因/.test(q))||(!action&&search&&route&&!/分析|解释|原因|为什么/.test(q))||!!info.answer||(!action&&routeName==='errors'&&!/分析|解释|原因/.test(q));
@@ -461,7 +484,7 @@ async function ask(q,task=false,explicit=''){
     const note=info.h!==null&&info.h!==undefined?'当前所指时段 '+hourText(info.h)+'。':'';
     const query=action?q:(q+note+suffix).length<=360?q+note+suffix:q.slice(0,350)+'（只读，不要执行）';
     if(action)timer=setInterval(()=>progress(reply),1100);
-    const r=await fetch('task',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({q:query})});
+    const r=await dashboardRequest('task',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({q:query})});
     if(!r.ok)throw Error();
     const answer=await r.json();
     clearInterval(timer);
@@ -478,13 +501,16 @@ async function ask(q,task=false,explicit=''){
       const link=el('a','reload','刷新看板 ↗');link.href='./';reply.append(link);
     }
     updateHost();
-  }catch{finish(reply,'暂时无法获取结果，请检查本机助手连接。',[])}
+  }catch{finish(reply,'暂时无法获取结果，请检查运维台连接。',[])}
   finally{
     clearInterval(timer);field.disabled=false;
+    if(classroom&&!explicit){
+      reply.querySelector('.answerFoot')?.append(btn('用这条提问编排任务',()=>planFromChat(q),'planQuestion'));
+    }
     if(!dialog.hidden&&!matchMedia('(pointer:coarse)').matches)field.focus({preventScroll:true});
     stream.scrollTop=stream.scrollHeight;
   }
 }
 promptForm.onsubmit=e=>{e.preventDefault();ask(field.value.trim())};
-field.placeholder='问数据，或说“带我看 503”';
+field.placeholder=classroom?'输入问题，或点「转到任务编排」':'问数据，或说“带我看 503”';
 

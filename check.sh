@@ -96,7 +96,8 @@ else
     alert '报告首页不存在。'
 fi
 port=$(sed -n 's/^WEB_PORT=//p' .env 2>/dev/null || :)
-if [[ ${binding:-} == "127.0.0.1:$port" && $port =~ ^[0-9]{1,5}$ ]]; then
+bind_ip=$(sed -n 's/^WEB_BIND=//p' .env 2>/dev/null || :)
+if [[ ${binding:-} == "${bind_ip:-127.0.0.1}:$port" && $port =~ ^[0-9]{1,5}$ ]]; then
     if http_ok "$port" /healthz ok && http_ok "$port" /report/ '<!doctype html>' &&
         http_ok "$port" /report/summary.csv 'metric,key,count,' && http_ok "$port" /report/report.md '# 访问日志分析'; then
         web_ok=1

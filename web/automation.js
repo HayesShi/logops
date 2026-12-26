@@ -1,5 +1,5 @@
 // Automation workbench: workflow graph, node inspector and execution history.
-window.mountAutomation = (container, api, notify) => {
+window.mountAutomation = (container, api, notify, initialRequest = '') => {
   const workspace = el('div', 'automationWorkspace');
   container.append(workspace);
   const add = (parent, tag, cls = '', text = '') => {
@@ -44,14 +44,21 @@ window.mountAutomation = (container, api, notify) => {
 
   let snapshot = null, preview = null, busy = false, running = false;
   let previousRun = null, disposed = false, requestPending = false, editor = null;
-  let historyFilter='all', selectedRun=null, selectedStep={lane:'recovery',index:0};
+  let historyFilter='all', selectedRun=null, selectedStep={lane:'workflow',index:0};
   let lastGraphState = null;
+  let hiddenRun = null;
+  let revising=false, needsReview=false;
+  let requests=[];
+  const canPlan=()=>snapshot?.role==='管理员'||snapshot?.role==='演示员';
 
   const header=add(workspace,'div','automationHeader');
   const title=add(header,'div','automationTitle');
   add(title,'h2','','自动化运维');
   const headerStatus=add(header,'div','automationHeaderStatus');
   const provider=add(headerStatus,'span','automationSource','连接中');
+  const connectAI=btn(classroom?'如何连接':'连接 DeepSeek',()=>openKeys(),'automationBack');
+  connectAI.hidden=true;
+  headerStatus.append(connectAI);
   const sampled=add(headerStatus,'span','automationSample','—');
   const editorButton=btn('编辑工作流',openEditor,'automationBack','Layers');
   editorButton.disabled=true;headerStatus.append(editorButton);
@@ -74,7 +81,7 @@ window.mountAutomation = (container, api, notify) => {
   add(watcherCopy,'b','','恢复策略');
   const reason=add(watcherCopy,'div','automationWatchReason','—');
   const toggle=btn('开启自动恢复',async()=>{
-    if(!snapshot||busy)return;
+    if(snapshot?.role!=='管理员'||busy||running)return;
     busy=true; updateControls();
     try {
       await api('automation',{action:'recovery',enabled:!snapshot.recovery.enabled});
@@ -96,36 +103,38 @@ window.mountAutomation = (container, api, notify) => {
   const graphTitle=add(graphHeader,'h3','','执行流程');
   const graphControls=add(graphHeader,'div','automationGraphControls');
   const backLive=btn('返回实时',()=>{
-    selectedRun=null; selectedStep={lane:'recovery',index:0};
-    renderGraphs(true); renderHistory();
+    selectedRun=null; selectedStep={lane:'workflow',index:0};
+    renderGraphs(true);renderHistory();updateControls();
   },'automationBack');
   backLive.hidden=true;
   graphControls.append(backLive);
-  add(graphControls,'span','automationLegend','节点可点击');
-
-  const recoveryLane=add(canvas,'section','automationLane');
-  const recoveryHead=add(recoveryLane,'div','automationLaneHead');
-  const recoveryName=add(recoveryHead,'div','automationLaneName');
-  add(recoveryName,'b','','故障自愈');
-  const recoveryMeta=add(recoveryName,'span','automationLaneMeta','');
-  const recoveryOutcome=add(recoveryHead,'div','automationLaneOutcome');
-  const recoveryTimeline=add(recoveryLane,'div','automationTimeline automationFlow');
-
   const workflowLane=add(canvas,'section','automationLane');
+
   const workflowHead=add(workflowLane,'div','automationLaneHead');
   const workflowName=add(workflowHead,'div','automationLaneName');
   add(workflowName,'b','','任务编排');
   const workflowMeta=add(workflowName,'span','automationLaneMeta','');
   const workflowOutcome=add(workflowHead,'div','automationLaneOutcome');
-  const taskTimeline=add(workflowLane,'div','automationTimeline automationFlow');
-
   const form=add(workflowLane,'form','automationForm');
-  const presets=add(form,'div','automationPresets');
-  for(const [name,command] of [
-    ['备份验证','检查服务，备份并恢复演练'],
+  const tools=add(form,'div','automationPlanTools');
+  const modes=add(tools,'div','automationFilters');
+  modes.setAttribute('role','group');
+  modes.setAttribute('aria-label','计划范围');
+  modes.hidden=true;
+  const newMode=btn('新任务',()=>switchMode(false));
+  const editMode=btn('调整当前计划',()=>switchMode(true));
+  modes.append(newMode,editMode);
+  const presets=add(tools,'div','automationPresets');
+  const examples=[
+    ['演示前准备','明天要演示了，帮我看看网站有没有问题，整理一下大家都看了些什么，再帮我把数据存一份，试试能不能找回来。'],
+    ['备份验证','我怕哪天数据丢了，帮我存一份，再试试看能不能找回来，别影响现在用的。'],
+    ['排查异常','网页打不开了，帮我看看哪里有问题，先别重启。']
+  ];
+  if(!classroom)examples.push(
     ['发布归档','生成报告，同步入库，七天归档'],
     ['服务恢复','恢复服务，检查服务']
-  ]) {
+  );
+  for(const [name,command] of examples) {
     presets.append(btn(name,()=>{
       question.value=command;
       question.dispatchEvent(new Event('input'));
@@ -134,16 +143,39 @@ window.mountAutomation = (container, api, notify) => {
   }
   const composer=add(form,'div','automationComposer');
   const question=add(composer,'textarea');
-  question.placeholder='输入运维任务，例如检查服务，备份并恢复演练';
-  question.maxLength=360; question.rows=2; question.required=true;
+  const placeholder='输入新需求，例如「帮我看看网站有没有问题，整理一下今天的访问情况」';
+  question.placeholder=placeholder;
+  question.maxLength=360; question.rows=2;question.disabled=true;
+  question.value=initialRequest;
   question.setAttribute('aria-label','运维任务');
   const actionRow=add(composer,'div','automationActions');
-  const previewButton=add(actionRow,'button','automationOutline','生成计划');
-  previewButton.type='submit';
-  const launchButton=btn('执行计划',executePlan,'automationPrimary','Play');
-  actionRow.append(launchButton);
-  const taskNotice=add(workflowLane,'div','automationTaskNotice');
+  const previewButton=add(actionRow,'button','automationPrimary','生成计划');
+  previewButton.type='submit';previewButton.disabled=true;
+  const taskNotice=add(form,'div','automationTaskNotice');
   taskNotice.setAttribute('role','status');
+  const draft=add(form,'div','automationDraft');
+  draft.hidden=true;
+  const requestList=add(draft,'div','automationRequests');
+  const intent=add(draft,'strong');
+  const effects=add(draft,'ol');
+  const taskTimeline=add(workflowLane,'div','automationTimeline automationFlow');
+  const planActions=add(workflowLane,'div','automationActions automationConfirm');
+  const planNotice=add(planActions,'span','automationPlanNotice');
+  const reuse=btn('重填原话',()=>{
+    question.value=requests[0];
+    switchMode(false);
+  },'automationOutline');
+  const launchButton=btn('执行计划',executePlan,'automationPrimary','Play');
+  planActions.append(reuse,launchButton);
+  planActions.hidden=true;
+
+  const recoveryLane=add(canvas,'section','automationLane');
+  const recoveryHead=add(recoveryLane,'div','automationLaneHead');
+  const recoveryName=add(recoveryHead,'div','automationLaneName');
+  add(recoveryName,'b','','故障自愈');
+  const recoveryMeta=add(recoveryName,'span','automationLaneMeta','');
+  const recoveryOutcome=add(recoveryHead,'div','automationLaneOutcome');
+  const recoveryTimeline=add(recoveryLane,'div','automationTimeline automationFlow');
 
   const inspector=add(board,'aside','automationInspector');
   const inspectHeader=add(inspector,'div','automationInspectorHeader');
@@ -182,7 +214,7 @@ window.mountAutomation = (container, api, notify) => {
     header.hidden=false;updateControls();
   }
   function openEditor(){
-    if(!snapshot||snapshot.role!=='管理员'||editor)return;
+    if(!canPlan()||editor||editorButton.disabled)return;
     const data=graphData();
     const graph=preview?.graph||data.workflow?.graph||null;
     runtime.hidden=board.hidden=history.hidden=header.hidden=true;
@@ -192,36 +224,99 @@ window.mountAutomation = (container, api, notify) => {
       onBack:closeEditor,
       onApply:plan=>{
         if(disposed)return;
-        preview=plan;selectedRun=null;selectedStep={lane:'workflow',index:0};
+        showPlan(plan);
         taskNotice.textContent='流程已校验，可执行';
         closeEditor();renderGraphs(true);
       }
     });
   }
 
+  function switchMode(adjust){
+    revising=adjust;
+    question.placeholder=adjust?'补充要求，例如「去掉最后一步」或「加一次巡检」':placeholder;
+    taskNotice.textContent='';
+    updateControls();
+    question.focus();
+  }
+
+  function showPlan(plan, prompts=requests){
+    preview={...plan,expiresAt:Date.now()+300000};
+    needsReview=false;
+    requests=prompts;
+    selectedRun=null;
+    selectedStep={lane:'workflow',index:0};
+    requestList.replaceChildren();
+    for(const [i,request] of requests.entries()){
+      const row=add(requestList,'div');
+      add(row,'b','',i?'调整':'原话');
+      add(row,'span','',request);
+    }
+    requestList.hidden=!requests.length;
+    intent.textContent=plan.goal||'';
+    intent.hidden=!plan.goal||plan.goal===plan.steps.map(step=>step.title).join(' → ');
+    effects.replaceChildren();
+    for(const step of plan.steps){
+      const row=add(effects,'li');
+      add(row,'b','',step.title);
+      add(row,'span','',step.effect);
+    }
+    draft.hidden=false;
+    question.value='';
+    question.placeholder=placeholder;
+    revising=false;
+  }
+
   question.oninput=()=>{
-    preview=null; selectedRun=null;
-    renderGraphs(true); updateControls();
+    taskNotice.textContent='';
+    updateControls();
   };
   form.onsubmit=async event=>{
     event.preventDefault();
-    if(busy||running||!question.value.trim())return;
-    preview=null;selectedRun=null;busy=true;
-    taskNotice.textContent='正在规划…';
+    updateControls();
+    if(previewButton.disabled)return;
+    const request=question.value.trim();
+    const parent=revising?preview.token:undefined;
+    // A failed or ambiguous replacement must never re-enable the previous execution token.
+    needsReview=true;
+    busy=true;
+    hiddenRun=snapshot.workflows[0]?.id;
+    taskNotice.textContent=snapshot.ai?'DeepSeek 正在分析需求和限制…':'正在生成计划…';
     renderGraphs(true);updateControls();
+    let deadline;
     try{
-      const result=await api('automation',{action:'preview',q:question.value.trim()});
+      const timeout=new Promise((_,reject)=>{
+        deadline=setTimeout(()=>reject(Error('生成超时，请重试。')),45000);
+      });
+      const result=await Promise.race([api('automation',{action:'preview',q:request,previous:parent}),timeout]);
       if(disposed)return;
-      preview=result;
-      selectedStep={lane:'workflow',index:0};
-      taskNotice.textContent='核对节点顺序后执行';
-    }catch(error){taskNotice.textContent=error.message}
-    finally{busy=false;renderGraphs(true);updateControls()}
+      if(result.clarify){
+        taskNotice.textContent=result.source+' · '+result.clarify;
+        return;
+      }
+      showPlan(result,parent?[...requests,request]:[request]);
+      taskNotice.textContent='';
+    }catch(error){
+      taskNotice.textContent=error.message;
+      if(parent && /过期|失效/.test(error.message))preview.expiresAt=0;
+    }finally{
+      clearTimeout(deadline);
+      busy=false;
+      if(!disposed){
+        renderGraphs(true);updateControls();
+        if(needsReview)question.focus();
+      }
+    }
   };
 
   async function executePlan() {
-    if(!preview||busy||running)return;
-    const plan=preview;preview=null;running=true;
+    updateControls();
+    if(launchButton.disabled)return;
+    const plan=preview;
+    const original=requests;
+    preview=null;running=true;
+    draft.hidden=true;
+    requests=[];
+    question.placeholder=placeholder;
     previousRun=snapshot?.workflows[0]?.id;
     taskNotice.textContent='正在提交计划…';
     renderFlow(taskTimeline,plan.steps,'workflow');
@@ -229,9 +324,21 @@ window.mountAutomation = (container, api, notify) => {
     try{
       const result=await api('automation',{action:'execute',token:plan.token});
       taskNotice.textContent=result.message||'请核对执行记录';
+      const restored=result.steps?.find(step=>step.action==='restore'&&step.status==='ok');
+      if(restored){
+        const rows=restored.detail.match(/rows=(\d+)/);
+        taskNotice.textContent+=' · 临时库还原校验通过'+(rows?'，共 '+Number(rows[1]).toLocaleString()+' 行':'');
+      }
       if(result.workflow)renderFlow(taskTimeline,result.workflow.steps,'workflow');
       await refresh();
-    }catch(error){taskNotice.textContent=error.message}
+    }catch(error){
+      if(!disposed){
+        showPlan(plan,original);
+        needsReview=true;
+        preview.expiresAt=0;
+        taskNotice.textContent=error.message+'。请先核对执行历史。';
+      }
+    }
     finally{running=false;updateControls();await refresh()}
   }
 
@@ -248,7 +355,8 @@ window.mountAutomation = (container, api, notify) => {
       recovery:record.kind==='recovery'?record:liveRecovery,
       workflow:record.kind==='workflow'?record:liveWorkflow, historical:record
     };
-    return {recovery:liveRecovery,workflow:liveWorkflow, historical:null};
+    const hidePrevious=liveWorkflow?.id===hiddenRun && liveWorkflow?.status!=='running' && !running;
+    return {recovery:liveRecovery,workflow:hidePrevious?null:liveWorkflow, historical:null};
   }
 
   function workflowSteps(data) {
@@ -291,7 +399,7 @@ window.mountAutomation = (container, api, notify) => {
 
   function renderGraphs(force=false) {
     const data=graphData(), recovery=toRecovery(data.recovery), workflow=workflowSteps(data);
-    const current=JSON.stringify([recovery,workflow,data.recovery?.status,data.workflow?.status,selectedStep,selectedRun,preview?.source]);
+    const current=JSON.stringify([recovery,workflow,data.recovery?.status,data.workflow?.status,selectedStep,selectedRun,preview?.source,needsReview]);
     if(!force&&current===lastGraphState?.key)return;
     lastGraphState={key:current,workflow};
     backLive.hidden=!data.historical;
@@ -304,9 +412,9 @@ window.mountAutomation = (container, api, notify) => {
       add(recoveryOutcome,'time','',duration(data.recovery.started,data.recovery.ended));
     }else add(recoveryOutcome,'span','automationSource','连续 2 次采样');
     workflowMeta.textContent=preview&&!data.historical?preview.source:
-      data.workflow?.source||'本机规划';
+      data.workflow?.source||'';
     workflowOutcome.replaceChildren();
-    if(preview&&!data.historical)badge(workflowOutcome,'waiting','待执行');
+    if(preview&&!data.historical)badge(workflowOutcome,'waiting',needsReview?'上次计划':'待确认');
     else if(data.workflow){badge(workflowOutcome,data.workflow.status);add(workflowOutcome,'time','',duration(data.workflow.started,data.workflow.ended))}
     renderFlow(recoveryTimeline,recovery,'recovery');
     renderFlow(taskTimeline,workflow,'workflow');
@@ -316,17 +424,16 @@ window.mountAutomation = (container, api, notify) => {
   function renderInspector(data,recovery,workflow) {
     let steps=selectedStep.lane==='recovery'?recovery:workflow;
     let step=steps[selectedStep.index];
-    if(!step){
-      selectedStep={lane:'recovery',index:0};
-      steps=recovery;step=steps[0];
+    if(!step&&steps.length){
+      selectedStep.index=0;
+      step=steps[0];
     }
     nodeStatus.replaceChildren();
     fields.replaceChildren();
     backupLink.hidden=true;
+    for(const item of [command,codeTitle,resultTitle,receipt,fields])item.hidden=!step;
     if(!step){
-      nodeName.textContent='选择流程节点';
-      command.textContent='—';
-      receipt.textContent='等待执行';
+      nodeName.textContent='选择节点查看执行动作和结果';
       return;
     }
     nodeName.textContent=step.title;
@@ -350,7 +457,7 @@ window.mountAutomation = (container, api, notify) => {
     }
     command.textContent=text;
     codeTitle.textContent=step.status==='waiting'||step.status==='skipped'?'预定动作':'执行动作';
-    receipt.textContent=step.detail|| (step.status==='waiting'?'等待前置条件':step.status==='running'?'正在等待执行结果':'—');
+    receipt.textContent=step.detail||step.effect|| (step.status==='waiting'?'等待前置条件':step.status==='running'?'正在等待执行结果':'—');
     receipt.dataset.status=step.status;
     resultTitle.textContent=step.status==='waiting'?'执行回执（待执行）':'执行回执';
     if(step.backup_id){
@@ -392,9 +499,10 @@ window.mountAutomation = (container, api, notify) => {
       add(row,'td','automationMono',item.steps.filter(step=>step.status==='ok').length+'/'+item.steps.length);
       badge(add(row,'td'),item.status);
       const open=btn('查看',()=>{
-        selectedRun=item.id;preview=null;
+        if(busy||running)return;
+        selectedRun=item.id;
         selectedStep={lane:item.kind,index:Math.max(0,item.steps.findIndex(step=>step.status==='error'))};
-        renderGraphs(true);renderHistory();
+        renderGraphs(true);renderHistory();updateControls();
         canvas.scrollIntoView({behavior:'smooth',block:'nearest'});
       },'automationInspectLink','ArrowUpRight');
       add(row,'td','automationRowAction').append(open);
@@ -404,15 +512,38 @@ window.mountAutomation = (container, api, notify) => {
   function updateControls() {
     if(!snapshot)return;
     const admin=snapshot.role==='管理员';
-    editorButton.hidden=!admin;editorButton.disabled=busy||running;
+    const hasText=Boolean(question.value.trim());
+    const expired=preview && preview.expiresAt<=Date.now();
+    const working=busy||running;
     const otherJob=snapshot.workflows[0]?.status==='running'||snapshot.recovery.current?.status==='running';
-    toggle.hidden=!admin;toggle.disabled=busy;
+    const readonly=!canPlan()||Boolean(selectedRun);
+    form.hidden=readonly;
+    planActions.hidden=readonly||!preview;
+    editorButton.hidden=readonly;
+    editorButton.disabled=working||hasText;
+    modes.hidden=!preview;
+    newMode.disabled=working;
+    editMode.disabled=working||Boolean(expired);
+    newMode.setAttribute('aria-pressed',String(!revising));
+    editMode.setAttribute('aria-pressed',String(revising));
+    presets.hidden=revising;
+    previewButton.textContent=revising?'更新计划':'生成计划';
+    toggle.hidden=!admin;
+    toggle.disabled=!admin||working;
     toggle.textContent=snapshot.recovery.enabled?'关闭自动恢复':'开启自动恢复';
     toggle.classList.toggle('enabled',snapshot.recovery.enabled);
-    previewButton.disabled=!admin||busy||running||otherJob;
-    launchButton.disabled=!admin||!preview||busy||running||otherJob;
-    question.disabled=!admin||busy||running;
-    presets.querySelectorAll('button').forEach(b=>b.disabled=question.disabled);
+    question.disabled=readonly||working;
+    previewButton.disabled=question.disabled||otherJob||!hasText||Boolean(revising&&expired);
+    launchButton.disabled=question.disabled||!preview||otherJob||hasText||revising||needsReview||Boolean(expired);
+    reuse.hidden=!requests.length;
+    reuse.disabled=working;
+    if(expired)planNotice.textContent='计划已过期，请重新生成或在编辑器中校验。';
+    else if(needsReview)planNotice.textContent='上次计划仅供参考，请重新生成。';
+    else if(revising)planNotice.textContent='请先更新计划。';
+    else if(hasText)planNotice.textContent='请先生成新计划。';
+    else planNotice.textContent='';
+    for(const b of presets.children)b.disabled=question.disabled;
+    for(const b of historyRows.querySelectorAll('button'))b.disabled=working;
   }
 
   async function refresh() {
@@ -421,8 +552,11 @@ window.mountAutomation = (container, api, notify) => {
     try{
       const value=await api('automation');
       if(disposed)return;
+      const firstLoad=!snapshot;
       snapshot=value;
-      provider.textContent=value.ai?'DeepSeek 已连接':'本机规划';
+      if(firstLoad && initialRequest)hiddenRun=value.workflows[0]?.id;
+      provider.textContent=value.ai?'DeepSeek 已连接':'规则规划 · AI 未连接';
+      connectAI.hidden=value.ai||!canPlan();
       sampled.textContent=value.runtime?.sampled?'采样 '+new Date(value.runtime.sampled*1000).toLocaleTimeString('zh-CN',{hour12:false}):'等待采样';
       for(const [node,status] of [[webStatus,value.runtime?.web],[dbStatus,value.runtime?.db]]){
         node.replaceChildren();badge(node,status||'unknown');
@@ -431,6 +565,7 @@ window.mountAutomation = (container, api, notify) => {
       reason.textContent=(recovery.enabled?'监控已开启':'监控已关闭')+' · '+recovery.reason;
       if(recovery.enabled&&recovery.cooldown)reason.textContent+=' · 冷却 '+recovery.cooldown+'s';
       renderGraphs();renderHistory();updateControls();
+      if(firstLoad && initialRequest && canPlan())question.focus();
     }catch(error){if(!disposed)notify(error)}
     finally{requestPending=false}
   }

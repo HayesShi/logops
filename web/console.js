@@ -122,7 +122,7 @@ const pathTitle=$('#url-title');pathTitle.textContent='请求路径';
     ['错误率热力图','heat','ChartNoAxesCombined'],['访问路径排行','urls','Layers'],['HTTP 状态码','status','Layers'],
     ['访问流量报告','reports:0','FileText'],['5xx 异常报告','reports:1','FileText'],['数据质量核验报告','reports:2','FileText'],
     ...(local?[['系统运维','host','Server'],['自动化运维',()=>window.openStation('自动化运维'),'Activity'],['数据库浏览',()=>window.openStation('数据库'),'Database'],['容器服务','services','Database'],['主机负载','cpu','Cpu']]:[]),
-    ['API 设置',openKeys,'KeyRound']
+    [classroom?'DeepSeek 连接说明':keyLabel.textContent,openKeys,'KeyRound']
   ];
   function highlight(n){
     const options=[...list.children];

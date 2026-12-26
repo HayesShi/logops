@@ -19,6 +19,8 @@ fi
 
 umask 077
 mkdir -p .logops
+mkdir -p .logops/console
+chmod 755 .logops/console
 exec 9>.logops/deploy.lock
 if ! flock -n 9; then
     printf '无法获得部署锁，请确认没有另一轮部署正在执行。\n' >&2
@@ -103,4 +105,9 @@ stage=生成报告并保存每日统计
 ./ops.sh publish
 stage=保存部署记录
 mv -f -- "$new_config" "$good_config"
-printf '部署完成：http://127.0.0.1:%s/report/\n' "$port"
+address=$(sed -n 's/^PUBLIC_IP=//p' .env)
+if [[ $binding == 127.0.0.1:* ]]; then
+    printf '部署完成，本机报表：http://127.0.0.1:%s/report/\n' "$port"
+else
+    printf '部署完成，浏览器打开 http://%s:%s/\n' "${address:-服务器公网IP}" "$port"
+fi

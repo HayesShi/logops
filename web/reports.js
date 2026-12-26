@@ -241,7 +241,7 @@ async function analyze(){
     ' 只依据本批汇总，不引用主机或历史。不假设根因，不编造事实。只输出一个JSON对象，zh为中文建议，en为同义英文翻译。公文语气，直接写具体核查办法，不加标题或称呼。中文限50字，英文限160字符。纯文本，无Markdown或链接。';
   const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),65000);
   try{
-    const r=await fetch('task',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({q}),signal:ctrl.signal});
+    const r=await dashboardRequest('task',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({q}),signal:ctrl.signal});
     if(!r.ok)throw Error();
     const response=await r.json(),raw=String(response.message||'').trim();
     if(/^已有任务运行中|^DeepSeek \d+|^连接或处理失败/.test(raw))throw new Error('unavailable');

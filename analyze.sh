@@ -3,6 +3,7 @@ set -euo pipefail
 
 usage() {
     printf '用法：%s --log 文件或.gz --top 正整数 --out 目录\n' "${0##*/}"
+    printf '      %s --sample  使用课程样例日志，生成前 10 名和报告\n' "${0##*/}"
 }
 
 usage_error() {
@@ -19,6 +20,10 @@ fail() {
 log_file=''
 top=''
 output=''
+if [[ $# == 1 && $1 == --sample ]]; then
+    cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+    set -- --log data/logs/access.log --top 10 --out out
+fi
 while (($#)); do
     case "$1" in
         --help|-h) usage; exit 0 ;;

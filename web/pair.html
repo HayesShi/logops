@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>连接演示台 · Logops</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4f6fa;color:#132944;font:16px/1.7 system-ui,"Microsoft YaHei",sans-serif;
+  min-height:100vh;display:grid;place-items:center;padding:20px}
+main{width:min(100%,455px);background:#fff;border:1px solid #dce4ef;
+  border-radius:16px;box-shadow:0 12px 44px #1b395211;padding:clamp(24px,5vw,42px)}
+header{font-weight:750;letter-spacing:-.03em;font-size:18px;display:flex;align-items:center;gap:10px}
+header i{width:25px;height:22px;background:linear-gradient(90deg,#1457ab 0 25%,transparent 25% 37%,#3673c9 37% 63%,transparent 63% 75%,#739ed9 75%);clip-path:polygon(0 40%,37% 40%,37% 0,73% 0,73% 23%,100% 23%,100% 100%,0 100%)}
+h1{font-size:26px;margin:25px 0 7px}
+p{margin:0;color:#4f6179}
+strong{display:block;margin:24px 0 15px;color:#154e98;font:600 clamp(30px,9vw,44px)/1.45 Consolas,monospace;
+  padding:13px 0 13px .2em;background:#eff5ff;border-radius:9px;text-align:center;letter-spacing:.2em}
+footer{margin-top:28px;padding-top:18px;border-top:1px solid #e0e6f0}
+footer,a{color:#175fae;font-size:14px}
+button{font:inherit;color:#155ca8;background:#fff;padding:6px 14px;border:1px solid #85a9d4;border-radius:5px;margin-top:12px;cursor:pointer}
+#status{font-size:14px}
+</style>
+<main>
+  <header><i></i> Logops</header>
+  <h1>连接课堂演示台</h1>
+  <p>回到运行 <code>./demo.sh</code> 的 Linux 终端，输入下方六位数字并按回车。连接后会自动进入看板。</p>
+  <strong>@CODE@</strong>
+  <p id="status" role="status">等待终端确认，配对码 3 分钟内有效。</p>
+  <button hidden onclick="location.reload()">重新获取配对码</button>
+  <footer><a href="/report/">直接查看访问报表 →</a></footer>
+</main>
+<script>
+const statusText=document.querySelector('#status');
+async function verify(){
+  try{
+    const result=await fetch('pair',{cache:'no-store'});
+    if(!result.ok||result.redirected)throw Error();
+    const data=await result.json();
+    if(data.status==='ready'){location.replace('/demo/');return}
+    if(data.status==='waiting'){setTimeout(verify,1400);return}
+    statusText.textContent='配对码已过期，请重新获取。';
+  }catch{
+    statusText.textContent='连接已中断，请查看终端是否还在运行。';
+  }
+  document.querySelector('button').hidden=false;
+}
+verify();
+</script>
+</html>

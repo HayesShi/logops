@@ -31,9 +31,10 @@ function show(name){
   if(name==='host')updateHost();
   if(name==='home') requestAnimationFrame(()=>{resize();refresh()});
 }
-for(const [id,label,picto] of [['home','总览','Activity'],['analysis','趋势','ChartSpline'],['errors','错误','CircleAlert'],...(local?[['host','运维','Server']]:[]),['reports','报告','FileText'],['bot','助手','Sparkles']]){
+for(const [id,label,picto] of [['home','总览','Activity'],['analysis','趋势','ChartSpline'],['errors','错误','CircleAlert'],...(local?[['host','运维','Server']]:[]),...(classroom?[['workflow','编排','Layers']]:[]),['reports','报告','FileText'],['bot','助手','Sparkles']]){
   const b=document.createElement('button');b.dataset.id=id;b.innerHTML=icon(picto)+'<span>'+label+'</span>';
-  b.onclick=()=>show(id);dock.append(b);
+  b.onclick=id==='workflow'?()=>window.openStation('自动化运维'):()=>show(id);
+  dock.append(b);
 }
 function mini(data,color){
   const max=Math.max(1,...data);
@@ -91,8 +92,16 @@ function showSteps(reply,list=[]){
     line.append(desc);block.append(line);
   }
 }
+async function dashboardRequest(endpoint, options){
+  const response=await fetch(endpoint,options);
+  if(classroom&&response.status===401){
+    location.replace('/');
+    throw Error('演示会话已结束，请重新配对。');
+  }
+  return response;
+}
 async function get(endpoint){
-  const r=await fetch(endpoint,{cache:'no-store'});if(!r.ok)throw Error();
+  const r=await dashboardRequest(endpoint,{cache:'no-store'});if(!r.ok)throw Error();
   return r.json();
 }
 async function progress(reply){
@@ -136,30 +145,77 @@ async function updateHost(){
   if(!local||working||document.hidden)return;
   working=true;
   try{renderHost(await get('metrics'))}
-  catch{const state=$('.hostState');if(state){state.textContent='连接中断';state.classList.add('bad')}hostButton.classList.add('warn');$('#services').textContent='本机助手连接已中断';$('#logs').replaceChildren();$('.vitals').replaceChildren();$('.head small').textContent='已断开'}
+  catch{
+    const state=$('.hostState');
+    if(state){state.textContent='连接中断';state.classList.add('bad')}
+    hostButton.classList.add('warn');
+    $('#services').textContent='运维台连接已中断';
+    $('#logs').replaceChildren();
+    $('.vitals').replaceChildren();
+    status(false);
+  }
   finally{working=false}
 }
-function status(){
-  $('.head small').textContent=connected?'DeepSeek 已连接':'本机模式';
-  document.querySelector('.apiEntry')?.classList.toggle('online',local&&connected);
+function status(reachable=true){
+  const label=connected?'DeepSeek 已连接':classroom?'DeepSeek 未连接':'本机模式';
+  $('.head small').textContent=reachable?label:'已断开';
+  keyEntry.classList.toggle('online',reachable&&connected);
+  if(classroom)keyLabel.textContent=reachable?label:'服务连接中断';
 }
 const settings=document.createElement('dialog');
 settings.className='keySettings';
 settings.setAttribute('aria-labelledby','keyTitle');
-settings.innerHTML='<div><strong id="keyTitle">DeepSeek API</strong><button type="button" aria-label="关闭设置">'+icon('X')+'</button></div>'+
-  (local?'<form><label for="privateKey">API Key</label><input type="password" id="privateKey" placeholder="sk-…" autocomplete="off" spellcheck="false" required maxlength="183"><p role="status"></p><div><button type="button" class="unlink">断开连接</button><button type="submit">验证并连接</button></div></form>':
-    '<p>当前是静态预览。请在交付文件夹双击「打开运维台.cmd」，再点右上角「API 设置」输入密钥。</p>');
+settings.innerHTML='<div><strong id="keyTitle">DeepSeek 连接</strong><button type="button" aria-label="关闭设置">'+icon('X')+'</button></div>';
+const publishedReport=!local&&/^https?:$/.test(location.protocol)&&location.pathname==='/report/';
+if(local&&!classroom){
+  settings.insertAdjacentHTML('beforeend','<form><label for="privateKey">API Key</label><input type="password" id="privateKey" placeholder="sk-…" autocomplete="off" spellcheck="false" required maxlength="183"><p role="status"></p><div><button type="button" class="unlink">断开连接</button><button type="submit">验证并连接</button></div></form>');
+}else if(classroom){
+  settings.insertAdjacentHTML('beforeend','<p role="status"></p><p>要连接或更换 DeepSeek，请在 Linux 终端启动 <code>./demo.sh</code> 时按提示输入密钥。直接回车可使用本机规划。</p>');
+}else if(publishedReport){
+  settings.querySelector('strong').textContent='进入演示';
+  settings.insertAdjacentHTML('beforeend','<p>当前是静态报表。在 Linux 项目目录运行 <code>./demo.sh</code>，按提示选择是否连接 DeepSeek。启动后，打开本站首页完成配对。</p><button type="button" class="enterDemo">打开演示首页</button><p role="status"></p>');
+  const enter=settings.querySelector('.enterDemo');
+  const feedback=settings.querySelector('[role="status"]');
+  enter.onclick=async()=>{
+    enter.disabled=true;
+    feedback.textContent='正在检查演示服务…';
+    const controller=new AbortController();
+    const timer=setTimeout(()=>controller.abort(),5000);
+    try{
+      const response=await fetch('/',{method:'HEAD',mode:'same-origin',cache:'no-store',signal:controller.signal});
+      const target=new URL(response.url);
+      if(!settings.open)return;
+      if(response.ok&&target.origin===location.origin&&target.pathname==='/demo/'){
+        location.assign('/');
+        return;
+      }
+      feedback.textContent='演示服务尚未就绪。请确认终端已显示配对提示，再试一次。';
+    }catch{
+      feedback.textContent='无法连接演示服务，请检查终端和网络后重试。';
+    }finally{
+      clearTimeout(timer);
+      enter.disabled=false;
+    }
+  };
+}else{
+  settings.insertAdjacentHTML('beforeend','<p>当前是静态报表。请在 Linux 项目目录运行 <code>./demo.sh</code>，按终端提示打开演示地址。仅在服务器本机使用时，可运行 <code>python3 assistant.py</code>。</p>');
+}
 document.body.append(settings);
 const keyEntry=document.createElement('button');
-keyEntry.className='apiEntry';keyEntry.innerHTML=icon('KeyRound')+'API 设置';
+const keyLabel=document.createElement('span');
+keyLabel.textContent=classroom?'连接中':publishedReport?'进入演示':local?'API 设置':'连接说明';
+keyEntry.className='apiEntry';keyEntry.innerHTML=icon(classroom?'Sparkles':'KeyRound');
+keyEntry.append(keyLabel);
 $('.downloads').before(keyEntry);
 const smallKey=document.createElement('button');
-smallKey.className='connect';smallKey.innerHTML=icon('KeyRound');smallKey.title='API 设置';
-smallKey.setAttribute('aria-label','API 设置');$('.head small').after(smallKey);
+smallKey.className='connect';smallKey.innerHTML=icon('KeyRound');smallKey.title=classroom?'DeepSeek 连接说明':keyLabel.textContent;
+smallKey.setAttribute('aria-label',smallKey.title);$('.head small').after(smallKey);
 settings.querySelector('button').onclick=()=>settings.close();
 const keyForm=settings.querySelector('form');
 function openKeys(){
-  if(local){
+  if(classroom){
+    settings.querySelector('p').textContent=keyLabel.textContent+'。';
+  }else if(keyForm){
     keyForm.reset();
     keyForm.querySelector('.unlink').hidden=!connected;
     keyForm.querySelector('[type=submit]').textContent=connected?'验证并更换':'验证并连接';
@@ -170,7 +226,7 @@ function openKeys(){
 }
 keyEntry.onclick=smallKey.onclick=openKeys;
 settings.onclose=()=>keyForm?.reset();
-if(local){
+if(keyForm){
   async function setKey(q){
     const msg=keyForm.querySelector('p');
     keyForm.reset();
@@ -196,20 +252,27 @@ if(local){
     if(/^sk-[a-zA-Z0-9_-]{14,180}$/.test(key))setKey(key);
     else keyForm.querySelector('p').textContent='请检查 DeepSeek 密钥格式。';
   };
+}
+if(local){
   status();
 
   const automationEntry=document.createElement('button');
   automationEntry.textContent='自动化运维 ↗';
-  automationEntry.title='Web 自动恢复、任务编排与执行记录';
+  automationEntry.title=classroom?'任务编排与执行记录':'Web 自动恢复、任务编排与执行记录';
   automationEntry.onclick=()=>window.openStation('自动化运维');
   $('#tasks').append(automationEntry);
   const databaseEntry=document.createElement('button');
   databaseEntry.textContent='数据库浏览 ↗';
   databaseEntry.onclick=()=>window.openStation('数据库');
   $('#tasks').append(databaseEntry);
-  for(const text of ['检查服务','恢复服务','重启网页','重新生成报告','备份并恢复演练','七天归档','镜像对比']){
+  const quickTasks=classroom?['检查服务','重新生成报告','全库备份','备份并恢复演练']:['检查服务','恢复服务','重启网页','重新生成报告','备份并恢复演练','七天归档','镜像对比'];
+  for(const text of quickTasks){
     const b=document.createElement('button');b.textContent=text;
-    b.onclick=()=>{if(!field.disabled){openPanel(true);ask(text,true)}};$('#tasks').append(b);
+    b.onclick=()=>{
+      if(classroom)return window.openStation('自动化运维',text);
+      if(!field.disabled){openPanel(true);ask(text,true)}
+    };
+    $('#tasks').append(b);
   }
   get('history').then(days=>{
     $('#archive').hidden=!days.length;
