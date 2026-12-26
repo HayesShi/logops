@@ -195,3 +195,7 @@
   .station .automationLaneName{gap:6px}.station .automationLaneHead{gap:5px}
   .station .automationLegend{display:none}
 }
+.station .goalOptions{display:flex;flex-wrap:wrap;gap:7px 16px;align-items:center;margin:8px 0 0;font-size:13px;color:var(--ops-muted)}
+.station .goalOptions label{display:flex;align-items:center;gap:5px;cursor:pointer;color:var(--ops-ink)}
+.station .goalOptions input{width:15px;height:15px;margin:0;accent-color:var(--ops-blue)}
+.station .automationReceipt{white-space:pre-line;max-height:420px;overflow:auto}

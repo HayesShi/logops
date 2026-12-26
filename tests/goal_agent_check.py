@@ -1,0 +1,132 @@
+"""Real log parsing and worker threads with a deterministic replacement for the model."""
+import json
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import assistant as app
+from goal_agent import decision, query
+
+ROLE = app.DEMO_ROLE
+ID = "2026-12-20.Abc12345"
+
+
+def call(name, **args):
+    return {"tool": name, "why": "测试", "args": args}
+
+
+class GoalTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        scope = patch.multiple(app, ROOT=root, state_path=root/"state.json", key="mock",
+                               state={"audit": [], "workflows": [], "alerts": []},
+                               active_goal=None, active_workflow=None, steps=[])
+        scope.start()
+        self.addCleanup(scope.stop)
+        file = root/"data/logs/access.log"
+        file.parent.mkdir(parents=True)
+        file.write_text("bad\n" + "".join(
+            f'192.0.2.1 - - [01/Nov/2026:{h}:00:00 +0800] "GET /{url}?secret=abc HTTP/1.1" {code} 123\n'
+            for h, url, code in [("09","a",200),("10","b",503),("10","b",500),("11","a",404),
+                                 ("18","b",200)]))
+
+    def wait(self):
+        self.assertTrue(app.lock.acquire(timeout=5))
+        app.lock.release()
+        return app.automation_view(ROLE)["workflows"][0]
+
+    def run_goal(self, answers, **payload):
+        it = iter(answers)
+        self.messages = []
+
+        def chat(secret, messages):
+            self.messages.append(json.dumps(messages, ensure_ascii=False))
+            reply = next(it)
+            if callable(reply):
+                reply = reply(messages)
+            return {"content": json.dumps(reply)}
+
+        with patch.object(app, "chat", chat):
+            result = app.automation_action(dict(action="goal", q="分析异常", **payload), ROLE, ROLE)
+            self.assertIn("id", result)
+            return self.wait()
+
+    def test_drill_down(self):
+        def second(messages):
+            data = json.loads(messages[-1]["content"].split("）", 1)[1])
+            return call("query", path=data["rows"][0]["path"], group=["hour"], sort="5xx")
+        job = self.run_goal([call("query", group=["path"], sort="5xx"), second, {"answer":"结果"}])
+        self.assertEqual(job["status"], "ok")
+        self.assertEqual(job["steps"][1]["args"]["path"], "/b")
+        self.assertEqual(job["steps"][1]["evidence"]["rows"][0]["hour"], 10)
+        self.assertNotIn("secret=", self.messages[-1])
+        self.assertNotIn("192.0", self.messages[-1])
+        self.run_goal([call("query", path="/b"), {"answer":"继续"}], follow=job["id"])
+        self.assertIn("/b", self.messages[0])
+        self.assertIn("结果", self.messages[0])
+
+    def test_filters(self):
+        data = query(app.ROOT, dict(start=9, end=11, method="GET", group=["path"], sort="5xx_pct"))
+        self.assertEqual([data["matched"], data["invalid"], data["rows"][0]["5xx_pct"]], [4,1,100])
+        self.assertEqual(query(app.ROOT, {"status": "5xx"})["matched"], 2)
+        self.assertEqual(query(app.ROOT, {"path": "/b", "start": 13})["rows"][0]["requests"], 1)
+        for arg in ({"group":["ip"]}, {"top":100}, {"sql":"x"}, {"start":22, "end":0}):
+            self.assertRaises(ValueError, query, app.ROOT, arg)
+
+    def test_access(self):
+        for role in ("访客", "运维员"):
+            self.assertIn("error", app.automation_action(dict(action="goal", q="test"), role, "a"))
+        with patch.object(app, "key", ""):
+            self.assertIn("error", app.automation_action(dict(action="goal", q="test"), ROLE, ROLE))
+        for action in (call("deploy"), call("probe",page="http://other"), call("check",cmd="x")):
+            self.assertRaises(ValueError, decision, {"content": json.dumps(action)})
+        with patch.object(app, "execute") as execute:
+            job = self.run_goal([call("backup")]*3)
+            self.assertEqual(job["status"], "blocked")
+            execute.assert_not_called()
+
+    def test_existing_backup(self):
+        dump = app.ROOT/".logops/backups"/ID/"full.dump"
+        dump.parent.mkdir(parents=True)
+        dump.touch()
+        with patch.object(app, "execute") as execute:
+            job = self.run_goal([call("backups"), call("backup"), {"answer":"保留已有副本"}],
+                                allow=["backup", "missing"])
+            self.assertEqual(len(job["steps"]), 1)
+            self.assertEqual(job["status"], "ok")
+            execute.assert_not_called()
+
+    def test_cannot_forge_backup(self):
+        with patch.object(app, "execute") as execute:
+            self.run_goal([call("restore", id=ID)]*3, allow=["restore"])
+            execute.assert_not_called()
+
+    def test_interrupt(self):
+        ready, finish = threading.Event(), threading.Event()
+        def wait_model(*args):
+            ready.set()
+            finish.wait(timeout=3)
+            return {"content": json.dumps(call("check"))}
+        with patch.object(app, "chat", wait_model), patch.object(app,"execute") as execute:
+            result = app.automation_action(dict(action="goal", q="查查"), ROLE, ROLE)
+            self.assertTrue(ready.wait(2))
+            self.assertIn("error", app.automation_action(dict(action="goal", q="again"), ROLE, ROLE))
+            app.automation_action(dict(action="stop-goal", id=result["id"]), ROLE, ROLE)
+            finish.set()
+            self.assertEqual(self.wait()["status"], "interrupted")
+            execute.assert_not_called()
+
+    def test_repeat_and_empty(self):
+        job = self.run_goal([{"answer":"已完成"}, call("alerts"), call("alerts"), {"answer":"暂无告警"}])
+        self.assertEqual(len(job["steps"]), 1)
+        self.assertEqual(job["answer"], "暂无告警")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,25 +1,16 @@
-// Run with node tests/automatic_run_check.js. No live model or container needed.
+// Run with node tests/automatic_run_check.js.
 const fs=require('node:fs');
 const vm=require('node:vm');
 const assert=require('node:assert/strict');
 const context={window:{}};
 vm.runInNewContext(fs.readFileSync(__dirname+'/../web/automation.js','utf8'),context);
-const plan=(...actions)=>({source:'DeepSeek + 本机依赖校验',token:'fixture',steps:actions.map(action=>({action}))});
-const pause=context.logopsAutoPause;
-const demo='明天要演示了，帮我看看网站有没有问题，整理一下大家都看了些什么，再帮我把数据存一份，试试能不能找回来。';
-assert.equal(pause(plan('check','report','backup','restore'),demo),'');
-assert.equal(pause(plan('check'),'网页打不开，你先看看，别动别的。'),'');
-assert.equal(pause(plan('check','backup','restore'),'帮我存一份，再试试能不能找回来，别影响我现在用的。'),'');
-assert.ok(pause({...plan('check'),source:'本机规划（模型建议不可用）'},'检查服务'));
-assert.ok(pause(plan('check','backup'),'只看看网站，千万不要备份'));
-assert.ok(pause(plan('report'),'先出个计划，不要执行'));
-assert.ok(pause(plan('restore'),'帮我恢复上周的数据'));
-assert.ok(pause(plan('check','report'),'网页没问题吗？'));
-assert.ok(pause(plan('report'),'每天出报告'));
-assert.ok(pause(plan('check','check'),'检查一下'));
-assert.ok(pause(plan('restore','backup'),demo));
-for(const action of ['restart','deploy','sync','rotate','repair','unknown'])assert.ok(pause(plan(action),demo));
-const q=context.logopsReviewQuestion([{title:'备份',status:'ok',detail:'private data'},
-  {title:'恢复',action:'restore',status:'ok',detail:'rows=25061 sha256=private PASS'}]);
-assert.ok(q.includes('25061')&&!q.includes('private')&&q.includes('不执行')&&q.length<=360);
-console.log('PASS: automatic execution scope, dependencies, model fallback and receipt minimization');
+const steps=[
+ {action:'query',title:'按页面统计',args:{group:['path']},status:'ok',why:'定位故障',evidence:{
+   rows:[{path:'/api/items',requests:20,'4xx':0,'5xx':4,error_pct:20,'5xx_pct':20,bytes:80}],groups:1,invalid:0,matched:20}},
+ {action:'probe',title:'检测网页',args:{page:'report'},why:'核对现状',status:'ok',evidence:{local:'/report/',http:200,ms:8}}
+];
+const brief=context.goalBrief({goal:'哪里出错',answer:'已核对',steps});
+for(const word of ['哪里出错','已核对','/api/items','5xx 4','20%','HTTP 200','核对现状'])assert.ok(brief.includes(word));
+assert.equal(context.goalEvidence({action:'backups',evidence:{recent:[]}}),'未找到备份');
+assert.equal(context.goalEvidence({action:'restore',detail:'rows=123 PASS'}),'rows=123 PASS');
+console.log('PASS: goal evidence and exported brief');

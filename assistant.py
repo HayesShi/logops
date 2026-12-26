@@ -9,6 +9,7 @@ from urllib.request import Request, urlopen
 from urllib.parse import urlsplit, parse_qs
 from workflows import linear_graph, validate_graph, graph_steps, valid_name
 from database import read_overview, read_rows, backup_inventory
+import goal_agent
 
 ROOT = Path.cwd()
 FILES = {"": "index.html", "summary.csv": "summary.csv", "report.md": "report.md"}
@@ -34,6 +35,7 @@ last_cpu=None
 key=""
 steps=[]
 active_workflow = None
+active_goal = None
 pending_plans = {}
 
 def run(cmd,timeout=12,input_text=None):
@@ -377,7 +379,8 @@ def automation_view(role):
     with guard:
         workflows = state.get("workflows", [])
         if role == DEMO_ROLE:
-            workflows = [w for w in workflows if all(s.get("action") in catalog for s in w["steps"])]
+            workflows = [w for w in workflows if (w.get("role") == DEMO_ROLE if w.get("adaptive")
+                         else all(s.get("action") in catalog for s in w["steps"]))]
         return {
             "role": role, "ai": bool(key) and role in ("管理员", DEMO_ROLE),
             "runtime": runtime,
@@ -439,6 +442,15 @@ def automation_action(payload, role, user):
         audit("拒绝自动化操作", "权限不足")
         return {"error": "权限不足"}
     action = payload.get("action")
+    if action == "goal":
+        return goal_agent.start(sys.modules[__name__], payload, role, user)
+    if action == "stop-goal":
+        with guard:
+            current = active_goal
+            if current and current.job["id"] == payload.get("id") and current.job["role"] == role:
+                current.stop.set()
+                return {"ok": True}
+        return {"error": "任务已结束或不属于当前演示"}
     catalog = DEMO_TASKS if role == DEMO_ROLE else TASKS
     library = demo_library if role == DEMO_ROLE else state
     if action == "recovery":

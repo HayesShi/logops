@@ -1,37 +1,25 @@
-// Automatic execution only consumes an existing, server-validated preview.
-// Never send raw command output or let a model reply become a command.
-function logopsAutoPause(plan, request) {
-  request=request.replace(/能不能|可不可以|会不会|行不行|找不找得回/g,'能否');
-  if(!plan.token || !plan.steps?.length || !plan.source?.startsWith('DeepSeek +'))
-    return '模型没有给出可验证的计划，已暂停。请核对后手动执行。';
-  const actions=plan.steps.map(s=>s.action);
-  if(actions.some(a=>!['check','report','backup','restore'].includes(a))
-     || new Set(actions).size!==actions.length)
-    return '计划包含需要手动确认的操作，尚未执行。';
-  if(/先别做|别执行|暂不|不要执行|不执行|等等|先不|不要动|只.{0,3}(预览|建议|计划|方案)|等我确认|如果|假如|每天|定时|每周|每隔|稍后再|先.{0,4}计划|取消|暂停/.test(request))
-    return '涉及条件、时间或确认要求，已停在预览。';
-  if(actions.includes('restore')&&(!actions.includes('backup') || actions.indexOf('backup')>actions.indexOf('restore')))
-    return '使用已有备份前请先核对计划，尚未执行。';
-  if(actions.includes('backup')&&(!/备份|备个|留.{0,6}(底|副本|份)|存.{0,6}(下|起|份|副本)|拷|复制|保[存管]|副本/.test(request)
-      || /(?:不要|别|不必|无需|不用|不想|不再|不需要|取消|禁止|不).{0,5}(?:保存|存一|备份|留底|副本|留一)|只读|只看|只查/.test(request)))
-    return '需要先确认是否新建备份，尚未执行。';
-  if(actions.includes('restore')&&(!/还原|找.{0,5}回|恢复|演练|验证|试.{0,5}用/.test(request)
-      || /(?:不要|别|不用|无需|禁止|不需要|不).{0,4}(?:还原|恢复|演练|验证|找回)/.test(request)))
-    return '需要先确认是否在临时库验证，尚未执行。';
-  if(actions.includes('report')&&/只读|(?:别|不|禁止|取消|无需).{0,5}(?:生成|改动|报表|报告|统计)|只查|只看/.test(request))
-    return '重新生成报表会更新文件，已暂停。';
-  if(actions.includes('report')&&!/报告|报表|访问|统计|看了|点了|流量|来过|热门|整理|明细|日志|多少人|浏览/.test(request))
-    return '计划会生成报表，请先确认是否需要。';
-  return '';
+function goalEvidence(step) {
+  const e=step.evidence;
+  if(!e)return step.detail||step.effect||'';
+  if(step.action==='query'){
+    const names={path:'页面',method:'方法',day:'日期',status:'状态码',hour:'小时'};
+    return ['离线日志 · 匹配 '+e.matched+' 条，共 '+e.groups+' 组，跳过 '+e.invalid+' 条无效记录',
+      ...e.rows.map(r=>Object.keys(names).filter(k=>k in r).map(k=>names[k]+' '+r[k]).join(' · ')+
+        '\n请求 '+r.requests+' · 4xx '+r['4xx']+' · 5xx '+r['5xx']+' · 错误率 '+r.error_pct+'% · 5xx 占比 '+r['5xx_pct']+'% · '+r.bytes+' 字节')].join('\n\n');
+  }
+  if(step.action==='probe')return '本机 '+e.local+' · '+(e.http?'HTTP '+e.http+' · '+e.ms+' ms':e.error);
+  if(step.action==='live')return '网页 '+e.services.web+' · 数据库 '+e.services.db+'\nCPU '+(e.cpu??'—')+'% · 内存 '+e.memory+'% · 磁盘 '+e.disk+'%';
+  if(step.action==='backups')return e.recent.map(b=>b.id+' · '+b.result+(b.rows!=null?' · '+b.rows+' 行':'')).join('\n')||'未找到备份';
+  if(step.action==='database')return '共 '+e.total_rows+' 行 · 最近入库 '+(e.latest_day||'暂无')+'\n'+(e.metrics||[]).map(r=>r.metric+' · '+r.rows+' 行').join('\n');
+  if(step.action==='alerts')return e.recent.map(r=>r.k+' · '+r.desc+' · '+(r.end?'已结束':r.status)).join('\n')||'暂无告警记录';
+  if(step.action==='traffic')return '近 '+e.seconds+' 秒内有 '+e.samples+' 次采样\n请求 '+e.requests+' · 4xx '+e['4xx']+' · 5xx '+e['5xx'];
+  if(step.action==='history')return e.days_requests_5xx.map(r=>r[0]+' · 请求 '+r[1]+' · 5xx '+r[2]).join('\n')||'暂无归档';
+  return JSON.stringify(e);
 }
 
-function logopsReviewQuestion(steps) {
-  const results=steps.map(s=>{
-    const proof=s.status==='ok' && s.action==='restore' && s.detail?.match(/rows=(\d+).*\bPASS\b/);
-    return s.title+' '+s.status+(proof?' 临时库 '+proof[1]+' 行比对通过':'');
-  });
-  return '只读分析，不执行操作。刚才各步的实际回执为 '+results.join('，')+
-    '。用两句大白话向用户解释本次结果和下一步建议，80字以内。ok成功，error失败，skipped没执行。仅在有报告时引用一个真实统计，区分历史错误和实时状态。不要猜测原因、承诺数据安全或使用Markdown。';
+function goalBrief(job) {
+  return [job.goal,job.answer,...job.steps.map((s,i)=>
+    (i+1)+'. '+s.title+' ['+s.status+']\n'+s.why+'\n'+JSON.stringify(s.args)+'\n'+goalEvidence(s))].join('\n\n');
 }
 
 // Automation workbench: workflow graph, node inspector and execution history.
@@ -52,7 +40,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
   const symbols = {
     check:'ShieldCheck', report:'FileText', backup:'Database', restore:'History',
     sync:'Database', rotate:'Layers', deploy:'Box', compare:'ChartColumn',
-    restart:'RotateCw', repair:'Activity'
+    restart:'RotateCw', repair:'Activity', query:'ChartColumn', live:'Activity', traffic:'Activity', alerts:'ShieldCheck', database:'Database', backups:'Database', history:'History'
   };
   const recoveryStages = [
     {title:'核对故障', action:'probe', status:'waiting'},
@@ -162,6 +150,9 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
   modes.append(newMode,editMode);
   const presets=add(tools,'div','automationPresets');
   const examples=[
+    ['追查报错','大家说老是点不开。帮我找找哪个页面服务器报错次数最多，再看看这个页面几点错得最多，顺手试试现在报表能不能打开。'],
+    ['对比时段','上午九点到十一点和下午两点到四点，哪边访问多？哪边出错的比例高？帮我看看差在哪。'],
+    ['按需备份','看看之前存的东西还在不在。有就用最近那份试试能不能找回来，没有才新存一份再试。别影响我现在用的。'],
     ['演示前准备','明天要演示了，帮我看看网站有没有问题，整理一下大家都看了些什么，再帮我把数据存一份，试试能不能找回来。'],
     ['备份验证','我怕哪天数据丢了，帮我存一份，再试试看能不能找回来，别影响现在用的。'],
     ['排查异常','网页打不开了，帮我看看哪里有问题，先别重启。']
@@ -171,15 +162,23 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     ['服务恢复','恢复服务，检查服务']
   );
   for(const [name,command] of examples) {
-    presets.append(btn(name,()=>{
-      question.value=command;
+    const preset=btn(name,()=>{
+      clearFollow();question.value=command;
       question.dispatchEvent(new Event('input'));
       question.focus();
-    }));
+      if(snapshot.ai){
+        scopes.backup.checked=['演示前准备','备份验证','按需备份'].includes(name);
+        scopes.restore.checked=scopes.backup.checked;
+        scopes.missing.checked=name==='按需备份';
+        updateControls();
+      }
+    });
+    preset.dataset.online=String(['追查报错','对比时段','按需备份'].includes(name));
+    presets.append(preset);
   }
   const composer=add(form,'div','automationComposer');
   const question=add(composer,'textarea');
-  const placeholder='输入新需求，例如「帮我看看网站有没有问题，整理一下今天的访问情况」';
+  const placeholder='说说你想解决什么，例如「哪个页面出错最多？再看看它几点最严重」';
   question.placeholder=placeholder;
   question.maxLength=360; question.rows=2;question.disabled=true;
   question.value=initialRequest;
@@ -189,14 +188,70 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
   previewButton.type='submit';previewButton.disabled=true;
   const autoButton=add(actionRow,'button','automationPrimary','AI 自动执行');
   autoButton.type='submit';autoButton.disabled=true;autoButton.hidden=true;
+  const followRow=add(form,'div','goalOptions');
+  let follow=null;
+  const contextText=add(followRow,'span');
+  function clearFollow(){
+    follow=null;followRow.hidden=true;previewButton.hidden=false;
+    question.placeholder=placeholder;
+  }
+  followRow.append(btn('取消关联',clearFollow,'automationBack'));
+  clearFollow();
   const autoHint=add(form,'div','automationAutoHint');
   autoHint.hidden=true;
-  autoHint.textContent='自动执行仅限巡检、生成报告、备份和临时库验证。失败即停，结束后由 DeepSeek 解读结果。';
+  autoHint.textContent='AI 会根据每一步的结果继续判断，最多执行 8 步。默认可查数据、检测网页和巡检。';
+  const permissions=add(form,'div','goalOptions');
+  add(permissions,'span','','本次额外允许');
+  const scopes={};
+  for(const [key,name] of Object.entries({report:'重建报表',backup:'新建备份',missing:'仅在没有备份时新建',restore:'临时库验证'})){
+    const label=add(permissions,'label');
+    const input=scopes[key]=add(label,'input');
+    input.type='checkbox';
+    label.append(document.createTextNode(name));
+  }
+  scopes.backup.onchange=()=>{scopes.missing.checked=false;updateControls()};
+  function resetScope(){for(const input of Object.values(scopes))input.checked=false}
   const summaryBox=add(workflowLane,'div','automationReview');
   summaryBox.hidden=true;
   const summaryHead=add(summaryBox,'strong');
   const summaryText=add(summaryBox,'p');
-  let reviewId=null;
+  const goalActions=add(summaryBox,'div','goalOptions');
+  const download=btn('下载简报',()=>{
+    const job=graphData().workflow;
+    if(!job?.adaptive||!job.ended)return;
+    const link=document.createElement('a');
+    link.href=URL.createObjectURL(new Blob(['\ufeff'+goalBrief(job)],{type:'text/plain;charset=utf-8'}));
+    link.download='Logops-'+job.id.slice(0,8)+'.txt';
+    link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+  },'automationBack');
+  const stop=btn('停止后续步骤',async()=>{
+    const id=graphData().workflow?.id;
+    if(!id)return;
+    stop.disabled=true;
+    try{await api('automation',{action:'stop-goal',id});stop.textContent='等待当前步骤结束…'}
+    catch(error){notify(error);stop.disabled=false}
+  },'automationBack');
+  const again=btn('接着问',()=>{
+    const job=graphData().workflow;
+    follow=job.id;followRow.hidden=false;
+    contextText.textContent='接着上次的问题 · '+job.goal.slice(0,38);
+    selectedRun=null;revising=false;question.value='';resetScope();
+    question.placeholder='例如「刚才那个页面呢？单独看看下午的情况」';
+    renderGraphs(true);updateControls();question.focus();
+  },'automationBack');
+  goalActions.append(again,download,stop);
+  function showGoal(job){
+    summaryBox.hidden=!job?.adaptive;
+    if(summaryBox.hidden)return;
+    const active=job.status==='running';
+    summaryHead.textContent=job.goal;
+    summaryText.textContent=job.answer||(active?'DeepSeek 正在根据实际结果决定下一步…':'上次运行中断，请核对已完成的步骤。');
+    again.hidden=active||!snapshot.ai||!canPlan();
+    download.hidden=active;stop.hidden=!active||job.role!==snapshot.role;
+    if(stop.dataset.id!==job.id){
+      stop.dataset.id=job.id;stop.disabled=false;stop.textContent='停止后续步骤';
+    }
+  }
   const taskNotice=add(form,'div','automationTaskNotice');
   taskNotice.setAttribute('role','status');
   const draft=add(form,'div','automationDraft');
@@ -265,6 +320,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     header.hidden=false;updateControls();
   }
   function openEditor(){
+    clearFollow();
     if(!canPlan()||editor||editorButton.disabled)return;
     const data=graphData();
     const graph=preview?.graph||data.workflow?.graph||null;
@@ -291,7 +347,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
   }
 
   function showPlan(plan, prompts=requests){
-    summaryBox.hidden=true;reviewId=null;
+    summaryBox.hidden=true;
     preview={...plan,expiresAt:Date.now()+300000};
     needsReview=false;
     requests=prompts;
@@ -319,6 +375,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
   }
 
   question.oninput=()=>{
+    resetScope();
     taskNotice.textContent='';
     updateControls();
   };
@@ -329,9 +386,26 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     const request=question.value.trim();
     const parent=revising?preview.token:undefined;
     const automatic=event.submitter===autoButton;
+    if(follow&&!automatic)return;
     if(automatic && (autoButton.hidden||autoButton.disabled||parent))return;
-    let start=false;
-    summaryBox.hidden=true;reviewId=null;
+    if(automatic){
+      busy=true;
+      const allow=Object.keys(scopes).filter(k=>scopes[k].checked);
+      taskNotice.textContent='正在提交目标…';
+      updateControls();
+      try{
+        const result=await api('automation',{action:'goal',q:request,allow,follow});
+        if(!result.id)throw Error(result.error||'任务未启动');
+        hiddenRun=snapshot.workflows[0]?.id===result.id?null:snapshot.workflows[0]?.id;
+        selectedRun=null;selectedStep={lane:'workflow',index:0};
+        preview=null;draft.hidden=true;requests=[];needsReview=false;
+        question.value='';taskNotice.textContent='';resetScope();clearFollow();
+        await refresh();
+      }catch(error){taskNotice.textContent=error.message}
+      finally{busy=false;updateControls()}
+      return;
+    }
+    summaryBox.hidden=true;
     // A failed or ambiguous replacement must never re-enable the previous execution token.
     needsReview=true;
     busy=true;
@@ -350,8 +424,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
         return;
       }
       showPlan(result,parent?[...requests,request]:[request]);
-      taskNotice.textContent=automatic?logopsAutoPause(result,request):'';
-      start=automatic&&!taskNotice.textContent;
+      taskNotice.textContent='';
     }catch(error){
       taskNotice.textContent=error.message;
       if(parent && /过期|失效/.test(error.message))preview.expiresAt=0;
@@ -363,30 +436,9 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
         if(needsReview)question.focus();
       }
     }
-    if(start&&!disposed){
-      if(launchButton.disabled)taskNotice.textContent='有其他任务正在运行，已暂停。请核对后执行。';
-      else await executePlan(true);
-    }
   };
 
-  async function explainRun(result){
-    if(disposed||!result.workflow?.id)return;
-    const id=reviewId=result.workflow.id;
-    summaryHead.textContent='DeepSeek 正在解读本次结果…';
-    summaryText.textContent=result.steps.map(s=>s.title+' · '+names[s.status]).join('　');
-    summaryBox.hidden=false;
-    try{
-      const answer=await api('task',{q:logopsReviewQuestion(result.steps)});
-      if(disposed||id!==reviewId)return;
-      if(!answer.message||/已有任务|请求失败|连接或处理失败|连接失败|未返回|权限不足|^本机统计|^DeepSeek \d{3}/.test(answer.message))throw Error();
-      summaryHead.textContent='DeepSeek 解读';
-      summaryText.textContent=answer.message.replace(/\*\*/g,'');
-    }catch{
-      if(!disposed&&id===reviewId)summaryHead.textContent='暂时无法解读，以下是实际执行结果';
-    }
-  }
-
-  async function executePlan(automatic=false) {
+  async function executePlan() {
     updateControls();
     if(launchButton.disabled)return;
     const plan=preview;
@@ -396,11 +448,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     requests=[];
     question.placeholder=placeholder;
     previousRun=snapshot?.workflows[0]?.id;
-    taskNotice.textContent=automatic===true?'已通过校验，正在按顺序执行…':'正在提交计划…';
-    if(automatic===true){
-      draft.hidden=false;
-      effects.hidden=true;
-    }
+    taskNotice.textContent='正在提交计划…';
     renderFlow(taskTimeline,plan.steps,'workflow');
     updateControls();
     try{
@@ -412,7 +460,6 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
         taskNotice.textContent+=' · 临时库还原校验通过'+(rows?'，共 '+Number(rows[1]).toLocaleString()+' 行':'');
       }
       if(result.workflow)renderFlow(taskTimeline,result.workflow.steps,'workflow');
-      if(automatic===true && snapshot.ai && result.workflow)await explainRun(result);
       await refresh();
     }catch(error){
       if(!disposed){
@@ -453,7 +500,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     if(!steps.length) {
       const empty=add(target,'div','automationEmpty');
       empty.innerHTML=icon('Layers');
-      add(empty,'span','','选择快捷任务或输入操作，生成执行流程');
+      add(empty,'span','',graphData().workflow?.adaptive?(graphData().workflow.status==='running'?'正在判断先查什么…':'没有执行操作'):'输入目标后，执行步骤将显示在这里');
       return;
     }
     for(const [i,step] of steps.entries()) {
@@ -482,8 +529,8 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
 
   function renderGraphs(force=false) {
     const data=graphData(), recovery=toRecovery(data.recovery), workflow=workflowSteps(data);
-    if(reviewId&&data.workflow?.id&&reviewId!==data.workflow.id)summaryBox.hidden=true;
-    const current=JSON.stringify([recovery,workflow,data.recovery?.status,data.workflow?.status,selectedStep,selectedRun,preview?.source,needsReview]);
+    showGoal((preview&&!data.historical)||data.historical?.kind==='recovery'?null:data.workflow);
+    const current=JSON.stringify([recovery,workflow,data.workflow?.id,data.recovery?.status,data.workflow?.status,selectedStep,selectedRun,preview?.source,needsReview]);
     if(!force&&current===lastGraphState?.key)return;
     lastGraphState={key:current,workflow};
     backLive.hidden=!data.historical;
@@ -539,9 +586,9 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
       const prior=steps.slice(0,selectedStep.index).find(x=>x.action==='backup'&&x.backup_id);
       if(prior)text+=' '+prior.backup_id;
     }
-    command.textContent=text;
-    codeTitle.textContent=step.status==='waiting'||step.status==='skipped'?'预定动作':'执行动作';
-    receipt.textContent=step.detail||step.effect|| (step.status==='waiting'?'等待前置条件':step.status==='running'?'正在等待执行结果':'—');
+    command.textContent=step.why?step.why+(Object.keys(step.args||{}).length?'\n'+JSON.stringify(step.args):''):text;
+    codeTitle.textContent=step.why?'步骤目的和条件':step.status==='waiting'||step.status==='skipped'?'预定动作':'执行动作';
+    receipt.textContent=goalEvidence(step)|| (step.status==='waiting'?'等待前置条件':step.status==='running'?'正在等待执行结果':'—');
     receipt.dataset.status=step.status;
     resultTitle.textContent=step.status==='waiting'?'执行回执（待执行）':'执行回执';
     if(step.backup_id){
@@ -576,7 +623,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
       const symbol=add(job,'span','automationJobIcon');
       symbol.innerHTML=icon(item.kind==='recovery'?'Activity':'Layers');
       const title=add(job,'span');
-      add(title,'b','',item.kind==='recovery'?'Web 自动恢复':'任务编排');
+      add(title,'b','',item.kind==='recovery'?'Web 自动恢复':item.adaptive?item.goal.slice(0,30):'任务编排');
       add(title,'small','','#'+item.id.slice(0,8));
       add(row,'td','',stamp(item.started));
       add(row,'td','automationMono',duration(item.started,item.ended));
@@ -602,7 +649,6 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     const otherJob=snapshot.workflows[0]?.status==='running'||snapshot.recovery.current?.status==='running';
     const readonly=!canPlan()||Boolean(selectedRun);
     form.hidden=readonly;
-    summaryBox.hidden=readonly||!reviewId||Boolean(preview)||reviewId!==snapshot.workflows[0]?.id;
     planActions.hidden=readonly||!preview;
     editorButton.hidden=readonly;
     editorButton.disabled=working||hasText;
@@ -614,6 +660,11 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     presets.hidden=revising;
     previewButton.textContent=revising?'更新计划':'生成计划';
     autoHint.hidden=autoButton.hidden=!snapshot.ai||revising||readonly;
+    permissions.hidden=autoButton.hidden;
+    scopes.missing.parentElement.hidden=!scopes.backup.checked;
+    for(const input of Object.values(scopes))input.disabled=working;
+    for(const b of presets.children)b.hidden=!snapshot.ai&&b.dataset.online==='true';
+    previewButton.hidden=Boolean(follow)&&!autoButton.hidden;
     previewButton.className=autoButton.hidden?'automationPrimary':'automationOutline';
     toggle.hidden=!admin;
     toggle.disabled=!admin||working;

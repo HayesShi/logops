@@ -335,7 +335,7 @@ function planFromChat(query){
 }
 if(classroom){
   const plan=btn('转到任务编排',()=>planFromChat(field.value.trim()),'toWorkflow','Layers');
-  plan.title='把输入框中的原话带到编排页，先预览计划';
+  plan.title='带着问题进入编排页，可自动执行或预览计划';
   tools.append(plan);
 }
 tools.append(reset,widen);dialog.insertBefore(tools,stream);
@@ -360,7 +360,7 @@ function setGroup(name){
 for(const name of groups.keys())grouping.append(btn(name,()=>setGroup(name)));
 setGroup('分析');
 const mark=el('span','origin','本地计算');grouping.append(mark);
-function groupOrigin(){mark.textContent=grouping.querySelector('[aria-pressed=true]').textContent==='操作'?(classroom?'预览计划':'执行任务'):'本机处理'}
+function groupOrigin(){mark.textContent=grouping.querySelector('[aria-pressed=true]').textContent==='操作'?(classroom?'进入编排':'执行任务'):'本机处理'}
 grouping.addEventListener('click',groupOrigin);
 function preset(id){
   const a=answers[id];if(field.disabled)return;
@@ -456,7 +456,7 @@ async function ask(q,task=false,explicit=''){
   if(classroom&&task)return planFromChat(q);
   if(classroom&&/操作审计|配置阈值|用户权限|自动恢复|故障自愈/.test(q)){
     say(q,true);field.value='';
-    finish(say(''),'课堂演示支持查看告警和故障回放。可在编排页预览巡检、生成报告、备份和恢复演练。');
+    finish(say(''),'课堂演示支持查看告警和故障回放。进入编排页后，AI 能逐步查询日志、告警和服务状态，也能按授权备份和验证。');
     return;
   }
   if(/事件中心|告警中心|故障回放|时间线回放|操作审计|配置阈值|历史对比|导入日志|上传日志|用户权限|实时日志流|自动化运维|自动恢复|故障自愈|任务编排|工作流编辑|数据库浏览|数据库管理|查看数据表/.test(q)){
@@ -513,4 +513,3 @@ async function ask(q,task=false,explicit=''){
 }
 promptForm.onsubmit=e=>{e.preventDefault();ask(field.value.trim())};
 field.placeholder=classroom?'输入问题，或点「转到任务编排」':'问数据，或说“带我看 503”';
-
