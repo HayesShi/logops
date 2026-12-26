@@ -1,6 +1,7 @@
 """Validate and preserve editable worker flows before handing them to the executor."""
 import re
 from automation import DEPENDENCIES
+from worker_catalog import arguments
 
 NODE_ID = re.compile(r"[A-Za-z0-9_-]{1,32}")
 NAME = re.compile(r"[\w .·（）()/-]{1,32}")
@@ -43,10 +44,13 @@ def validate_graph(graph, catalog):
         if action in by_action:
             raise ValueError("每种动作在同一工作流中只能执行一次")
         x, y = raw.get("x"), raw.get("y")
-        if type(x) is not int or type(y) is not int or not 0 <= x <= 2200 or not 0 <= y <= 1600:
+        if type(x) is not int or type(y) is not int or not 0 <= x <= 7400 or not 0 <= y <= 4100:
             raise ValueError("节点坐标无效")
         node = {"id": node_id, "action": action, "label": valid_name(raw.get("label")),
                 "x": x, "y": y}
+        args = arguments(action, raw.get("args", {}))
+        if args:
+            node["args"] = args
         ids[node_id] = node
         by_action[action] = node_id
     links = set()
@@ -88,5 +92,6 @@ def graph_steps(plan, catalog):
     nodes = {node["id"]: node for node in plan["graph"]["nodes"]}
     return [{
         "node_id": node_id, "action": nodes[node_id]["action"],
+        **({"args": nodes[node_id]["args"]} if "args" in nodes[node_id] else {}),
         "title": nodes[node_id]["label"], "status": "waiting", "detail": ""
     } for node_id in plan["order"]]

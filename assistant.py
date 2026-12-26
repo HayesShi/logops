@@ -10,24 +10,27 @@ from urllib.parse import urlsplit, parse_qs
 from workflows import linear_graph, validate_graph, graph_steps, valid_name
 from database import read_overview, read_rows, backup_inventory
 import goal_agent
+import worker_catalog as wc
 
 ROOT = Path.cwd()
 FILES = {"": "index.html", "summary.csv": "summary.csv", "report.md": "report.md"}
 TASKS = {
     "check": ("巡检", ["./check.sh"], r"检查|巡检|健康|诊断|检测|check"),
     "report": ("生成报告", ["./analyze.sh","--log","data/logs/access.log","--top","10","--out","out"], r"重新生成|生成(?:运维|日志|统计)?报告|生成报表|更新报|刷新报|report"),
-    "backup": ("全库备份", ["./ops.sh","backup"], r"备份|backup"),
+    "backup": ("全库备份", ["./ops.sh","backup"], r"备份(?!清单|记录|列表)|backup"),
     "restore": ("临时库恢复演练", ["./ops.sh","restore"], r"恢复演练|还原演练|验证备份|还原备份|恢复数据库备份|restore"),
     "sync": ("同步入库", ["./ops.sh","sync"], r"同步|入库|sync"),
-    "rotate": ("七天归档", ["./ops.sh","rotate"], r"归档|轮转|rotate"),
+    "rotate": ("七天归档", ["./ops.sh","rotate"], r"(?<!比较)归档|轮转|rotate"),
     "deploy": ("部署", ["./deploy.sh"], r"部署|deploy"),
     "compare": ("镜像对比", ["./ops.sh","compare"], r"对比镜像|镜像对比|比较镜像|compare"),
     "restart": ("重启网页", ["docker","compose","restart","web"], r"重启网页|重启服务|重启web"),
     "repair": ("恢复 Web 并复查", ["docker","compose","up","-d","--no-build","--pull","never","--wait","web"],r"修复|恢复服务|恢复网页|恢复web|拉起|启动服务"),
 }
+TASKS.update({k: (row[0], [], row[3]) for k, row in wc.READERS.items()})
+TASKS["acceptance"] = ("发布验收", [], r"发布验收|上线验收")
 lock=threading.Lock()
 DEMO_ROLE = "演示员"
-DEMO_TASKS = {k: TASKS[k] for k in ("check", "report", "backup", "restore")}
+DEMO_TASKS = {k: TASKS[k] for k in ("check", "report", "backup", "restore", "acceptance", *wc.READERS)}
 demo_library = {"workers": {}, "flows": {}}
 sample_lock=threading.Lock()
 live={}
@@ -137,6 +140,26 @@ def execute(action, position=None, backup_id=None):
     ok = False
     detail = ""
     extra = {}
+    if action in wc.READERS or action == "acceptance":
+        try:
+            args = wc.arguments(action, steps[index].get("args", {}))
+            if action == "acceptance":
+                results = {name: goal_agent.probe(ROOT, page)["http"] for page, name in wc.PAGES.items()}
+                ok = all(code == 200 for code in results.values())
+                detail = "四项验收通过" if ok else "验收未通过，后续步骤已停止"
+                data = {"验收": detail, **{k: v or "无响应" for k, v in results.items()}}
+            else:
+                if action == "query":
+                    args = {"group": ["path"], "sort": "5xx", "top": 5, **args}
+                data = goal_agent.observe(sys.modules[__name__], action, args)
+                ok, detail = True, "已采集，详见回执"
+            extra = {"evidence": data, "args": args}
+        except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, StopIteration, IndexError):
+            detail = "未取得有效数据，请检查服务、文件及采样权限"
+        step_update(index, "ok" if ok else "error", detail, ended=int(time.time()),
+                    elapsed=round(time.monotonic()-started, 2), **extra)
+        audit(title, "成功" if ok else "失败")
+        return ok
     try:
         proc = run(command, 210)
         ok = proc.returncode == 0
@@ -389,7 +412,7 @@ def automation_view(role):
             "schedule": (copy.deepcopy(scheduled_job["view"]) if scheduled_job
                          and scheduled_job["role"] == role else None),
             "runtime": runtime,
-            "catalog": [{"action": action, "title": values[0]} for action, values in catalog.items()] if role != "访客" else [],
+            "catalog": [wc.metadata(action, values[0], EFFECTS[action]) for action, values in catalog.items()] if role != "访客" else [],
             "workers": copy.deepcopy(library.get("workers", {})) if role != "访客" else {},
             "flows": copy.deepcopy(library.get("flows", {})) if role != "访客" else {},
             "recovery": live_recovery if role != "访客" else {
@@ -434,7 +457,7 @@ def keep_preview(plan, user, parent=None):
         pending_plans[token] = {"owner": user, "expires": now + 300, "plan": plan}
     steps = graph_steps(plan, TASKS)
     for step in steps:
-        step["effect"] = EFFECTS[step["action"]]
+        step["effect"] = wc.describe(step["action"], step.get("args", {}), EFFECTS[step["action"]])
     if "restore" in plan["actions"]:
         origin = "本次新备份" if "backup" in plan["actions"] else "最近一次已有备份"
         steps[plan["actions"].index("restore")]["effect"] = "使用" + origin + "，" + EFFECTS["restore"]

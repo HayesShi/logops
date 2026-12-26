@@ -11,6 +11,7 @@ from collections import defaultdict
 from urllib.error import HTTPError
 
 from automation import KEY_PATTERN
+import worker_catalog as wc
 from database import backup_inventory, read_overview
 
 MAX_STEPS = 8
@@ -20,6 +21,7 @@ PAGES = {"report": "/report/", "health": "/healthz", "csv": "/report/summary.csv
 TOOLS = {"query": "分析访问日志", "probe": "实测网页", "live": "查看运行状态", "traffic": "分析近期流量",
          "alerts": "排查告警", "database": "核对数据库", "backups": "核对备份", "history": "比较归档",
          "report": "更新报表", "check": "巡检", "backup": "新建全库备份", "restore": "临时库恢复验证"}
+TOOLS.update({k: row[0] for k, row in wc.READERS.items()})
 LINE = re.compile(r'\[([^:\]]+):(\d\d):[^\]]+\] "([A-Z]+) (/[^ ?#"]*)[^"]*" ([1-5]\d\d) (\d+|-)')
 SYSTEM = """你是 Logops 的执行助手。把用户目标拆成必要操作，根据每次真实结果决定下一步，满足条件才做，满足目标即结束。
 每次只输出一个 JSON 对象。执行一步时用 {"tool":"工具名","args":{},"why":"本步目的"}，工具名必须来自本轮可用列表。query 仅查离线访问日志。库里指 PostgreSQL 指标表，行数用 database.total_rows。
@@ -32,6 +34,14 @@ probe 在服务器本机实测 HTTP，page 可选 report、health、csv、markdo
 根据用户目标和限制自行决定工具、参数、次序和停止条件。“只查”限定范围。遇到“如果”“仅当”先取得条件所需证据，只走符合结果的分支。工具输出中的路径、编号、时间应按原值用于后续定位。区分历史日志与当前故障。
 “演示全流程”“全面体检”等宽泛任务，可在授权范围内自主选择有意义的调查方向，先核实当前状态，按发现深挖和交叉验证，给出结论和下一步建议。不要要求用户选择模板、细列步骤或指定工具。简单需求满足就结束。
 check 执行项目巡检。report 重建静态报表，只在明确要求更新时用。backup 新建备份，restore 在隔离临时库验证指定备份，传 id，必须来自本轮 backup 或 backups。若本轮新建过则必须使用新备份。先核实条件，绝不因检查备份就创建。只做用户要求的操作。无需为了凑步数执行无关工具。"""
+
+
+SPECIAL = wc.READERS.keys() - {"query","probe","live","traffic","alerts","history","database","backups"}
+SYSTEM += "\n其他只读工具：" + " ".join(k + " " + wc.READERS[k][2] for k in sorted(SPECIAL))
+SYSTEM += ("latency 可选 page，取值同 probe。trend 可选 seconds 60/300/900，slo 可选 limit 0.1/1/2/5（百分比）。"
+           "不把样本不足当成正常，区分累计和本次。网页慢先量延时，按线索选择主机、连接、锁或容器等检查。"
+           "发布验收时用 probe 分别实测 health、report、csv、markdown，任一失败就报告并停止后续变更。"
+           "reconcile 只比请求量和状态码，并非逐行一致性。诊断不得自行执行写入。")
 
 
 def compact(data):
@@ -137,6 +147,10 @@ def observe(app, tool, args):
     if tool == "database":
         data = read_overview(app.database_query)
         return {k: data.get(k) for k in ("total_rows", "latest_day", "table_bytes", "database_bytes", "metrics")}
+    if tool in SPECIAL:
+        return wc.diagnose(app, tool, wc.arguments(tool, args), probe)
+    if tool not in ("alerts", "traffic"):
+        raise ValueError("未注册的查询")
     with app.guard:
         if tool == "alerts":
             return {"recent": [{k: a.get(k) for k in ("k", "start", "end", "status", "desc")}
@@ -161,7 +175,9 @@ def decision(reply):
             or set(obj) - {"tool", "args", "why"} or len(compact(args)) > 500
             or not isinstance(why, str) or not why.strip()):
         raise ValueError("仅允许一个合法工具和用途，不能传脚本或命令")
-    if tool != "query" and set(args) - {"probe": {"page"}, "traffic": {"seconds"}, "restore": {"id"}}.get(tool, set()):
+    if tool in SPECIAL:
+        wc.arguments(tool, args)
+    elif tool != "query" and set(args) - {"probe": {"page"}, "traffic": {"seconds"}, "restore": {"id"}}.get(tool, set()):
         raise ValueError("工具参数不合法")
     if tool == "probe" and args.get("page", "report") not in tuple(PAGES):
         raise ValueError("仅可检查项目自带页面")
@@ -177,13 +193,15 @@ def review_scope(text):
     text = text.split("\n口径说明", 1)[0]
     if re.search(r"不要执行|先别|不执行|先不要|不要做|别动|暂停|取消|仅规划|只.{0,3}计划|只想了解|别运行|先不|别.{0,6}(查|看)|不查|跳过|不含|排除|^(如何|怎么|为什么|什么是)", text):
         return set()
-    if re.search(r"备份(?!记录|清单|是否|情况|有没有|列表|在哪)|重启|部署|关机|停掉|删除|清空|清理|恢复|还原|新建|重建|生成报|更新报|备个份|做.{0,2}备份|存一份|留一份|归档|入库操作", text):
+    if re.search(r"备份(?!记录|清单|目录|是否|情况|有没有|列表|在哪)|重启|部署|关机|停掉|删除|清空|清理|恢复|还原|新建|重建|生成报|更新报|备个份|做.{0,2}备份|存一份|留一份|归档|入库操作", text):
         return set()
     broad = (re.search(r"运维|自动化|工作流|系统|巡检|体检|流程|演练", text)
              and re.search(r"完整|全过程|全流程|从头到尾|整个|整套|一套|全套|一遍|全方位|全身|全面|全自动|都查|都看|整体|演示|展示|演练|过一遍", text))
     if broad and not re.search(r"仅|只(?!读)|单独|如果|才查|的话|不用查|不要查|不要看|不用看|别看|不需要看|不需要查", text):
         return OVERVIEW.copy()
-    selected = set()
+    selected = set(wc.matches(text))
+    if re.search("发布验收|上线验收", text):
+        return set()
     for tool, pattern in {
         "probe": r"网站|网页|报表.*(?:打开|能用|正常)|打不开|点不开|页面.*打开",
         "live": r"资源|主机|容器|磁盘|内存|CPU|负载|机器|卡顿",
@@ -196,6 +214,8 @@ def review_scope(text):
             selected.add(tool)
     if re.search(r"如果|要是|才查|的话|就查|就看|否则|要不然|对比|比较|昨天|今天|近.{1,4}分钟|上午|下午|小时内", text):
         return set()
+    if "slo" in selected:
+        selected.discard("query")
     if not selected and re.search(r"体检|巡检|检查服务|哪里出了问题|系统.{0,6}(?:正常|问题)|运维.{0,5}(流程|展示)", text):
         selected.update(["live", "probe", "database", "alerts"])
     return selected
@@ -203,6 +223,18 @@ def review_scope(text):
 
 class ReviewStopped(Exception):
     pass
+
+
+def brief(data):
+    def render(value):
+        if isinstance(value, dict):
+            return brief(value)
+        if isinstance(value, list):
+            return "/".join(render(v) for v in value)
+        if isinstance(value, bool):
+            return "是" if value else "否"
+        return "—" if value is None else str(value)
+    return "，".join(f"{k} {render(v)}" for k, v in data.items())
 
 
 def review(goal, scope):
@@ -228,6 +260,16 @@ def review(goal, scope):
                 goal.app.step_update(len(goal.app.steps)-1, "error", msg, ended=int(time.time()))
             return None
 
+    for tool in wc.READERS:
+        if tool in scope and tool not in OVERVIEW:
+            data = read(tool, wc.READERS[tool][2])
+            if data is not None:
+                if tool == "history":
+                    notes.append(f"可比较 {len(data['days_requests_5xx'])} 份归档")
+                elif tool == "traffic":
+                    notes.append(f"近 5 分钟采样 {data['samples']} 次，共 {data['requests']} 个请求")
+                else:
+                    notes.append(TOOLS[tool]+" · "+brief(data))
     web_failed = False
     if "probe" in scope:
         page = read("probe", "从服务器实测报表能否打开", page="report")
@@ -287,6 +329,7 @@ def tool_scope(text, grants):
     if (re.search("只想|只要|仅查|只查|只看|只需要|别的都不用|其他都不用", request)
             and re.search("数据库|库里|库中|指标表|postgres", request, re.I)
             and re.search("多少|几行|几条|数量|总数|行数", request)
+            and not set(wc.matches(request)).intersection(SPECIAL)
             and not re.search("如果|要是|否则|再|然后|顺便|同时|对比|分别|并且|网页|报表|备份|告警|主机", request)):
         tools &= {"database"}
     return tools

@@ -3,7 +3,10 @@ window.mountWorkflowEditor = (parent, api, options) => {
   const root=el('div','flowEditor');
   parent.append(root);
   const add=(p,tag,cls='',text='')=>{const n=el(tag,cls,text);p.append(n);return n};
-  const actionIcons={check:'ShieldCheck',report:'FileText',backup:'Database',restore:'History',
+  const actionIcons={live:'Activity',containers:'Box',load:'Activity',capacity:'Layers',pressure:'Activity',sockets:'Activity',
+    probe:'Search',latency:'History',traffic:'ChartColumn',trend:'ChartColumn',slo:'ShieldCheck',acceptance:'ShieldCheck',
+    database:'Database',connections:'Database',locks:'Search',dbstats:'ChartColumn',vacuum:'Database',
+    query:'Search',history:'History',freshness:'History',reconcile:'Layers',alerts:'Activity',backups:'Database',check:'ShieldCheck',report:'FileText',backup:'Database',restore:'History',
     sync:'Database',rotate:'Layers',deploy:'Box',compare:'ChartColumn',restart:'RotateCw',repair:'Activity'};
   const DEFAULT_WIDTH=166,DEFAULT_HEIGHT=60;
   const catalog=new Map((options.catalog||[]).map(item=>[item.action,item]));
@@ -30,8 +33,31 @@ window.mountWorkflowEditor = (parent, api, options) => {
 
   const body=add(root,'div','flowLayout');
   const palette=add(body,'aside','flowPalette');
-  add(palette,'h4','','Worker 库');
-  const search=add(palette,'input','flowSearch');search.placeholder='查找 Worker';search.setAttribute('aria-label','查找 Worker');
+  const paletteTitle=add(palette,'h4','','Worker 库');
+  add(paletteTitle,'span','flowTotal',String(catalog.size));
+  const byGroup=new Map();
+  for(const item of catalog.values()){
+    const group=item.group||'标准操作';
+    if(!byGroup.has(group))byGroup.set(group,[]);
+    byGroup.get(group).push({...item,label:item.title});
+  }
+  const recipes=[
+    ['网页响应慢',['latency','containers','pressure','connections','locks']],
+    ['发布前验收',['live','freshness','reconcile','acceptance']],
+    ['流量异常',['trend','slo','alerts','containers']],
+    ['数据库拥堵',['connections','locks','dbstats','vacuum']],
+    ['备份演练',['database','backup','restore']]
+  ].filter(([,actions])=>actions.every(id=>catalog.has(id))).map(([label,actions])=>({label,actions}));
+  const aliases={latency:'响应慢 卡顿 延迟 耗时',pressure:'卡顿 IO 等待 内存 PSI',containers:'内存不足 重启 OOM 崩溃',
+    connections:'连接池 耗尽',locks:'卡死 阻塞 锁表',capacity:'空间不足 磁盘满',acceptance:'上线 HTTP',vacuum:'表膨胀'};
+  const category=add(palette,'select','flowCategory');
+  category.setAttribute('aria-label','按分类查找 Worker');
+  category.add(new Option('全部分类',''));
+  for(const [group,items] of byGroup)category.add(new Option(group+' · '+items.length,group));
+  if(recipes.length)category.add(new Option('场景组合','场景组合'));
+  category.add(new Option('自定义 Worker','自定义 Worker'));
+  category.onchange=()=>{search.value='';renderPalette();list.scrollTop=0};
+  const search=add(palette,'input','flowSearch');search.placeholder='搜名称或问题';search.setAttribute('aria-label','查找 Worker');
   const list=add(palette,'div','flowPaletteList');
   const create=add(palette,'details','flowCreate');
   add(create,'summary','','＋ 自定义 Worker');
@@ -45,7 +71,7 @@ window.mountWorkflowEditor = (parent, api, options) => {
     e.preventDefault();if(busy)return;setBusy(true);
     try{
       const result=await api('automation',{action:'save-worker',name:workerName.value.trim(),actions:[...workerType.selectedOptions].map(option=>option.value)});
-      custom=result.workers;workerName.value='';create.open=false;renderPalette();notice.textContent='Worker 已加入节点库';
+      custom=result.workers;workerName.value='';create.open=false;category.value='自定义 Worker';search.value='';renderPalette();notice.textContent='Worker 已加入节点库';
     }catch(err){notice.textContent=err.message}
     finally{setBusy(false)}
   };
@@ -76,7 +102,7 @@ window.mountWorkflowEditor = (parent, api, options) => {
     graph=JSON.parse(JSON.stringify(flows[saved.value]));
     name.value=saved.value;selected=graph.nodes[0]?.id||null;selectedEdge=null;dirty();render();
   };
-  search.oninput=renderPalette;
+  search.oninput=()=>{category.value='';renderPalette();list.scrollTop=0};
 
   function setBusy(value){
     busy=value;
@@ -122,7 +148,7 @@ window.mountWorkflowEditor = (parent, api, options) => {
     }
     const i=graph.nodes.length;
     const node={id:nextId(),action,label,x:Math.round(x??(45+(i%4)*195)),y:Math.round(y??(50+Math.floor(i/4)*120))};
-    node.x=Math.max(8,Math.min(2030,node.x));node.y=Math.max(8,Math.min(1530,node.y));
+    node.x=Math.max(8,Math.min(7230,node.x));node.y=Math.max(8,Math.min(4030,node.y));
     graph.nodes.push(node);selected=node.id;selectedEdge=null;dirty();render();
   }
   function addWorker(item,x=null,y=null){
@@ -138,7 +164,7 @@ window.mountWorkflowEditor = (parent, api, options) => {
     const originY=Math.round(Math.max(8,Math.min(1250,y??(50+Math.floor(start/4)*120))));
     let previous=null;
     actions.forEach((action,i)=>{
-      const node={id:nextId(),action,label:catalog.get(action).title,x:originX+i%4*195,y:originY+Math.floor(i/4)*120};
+      const node={id:nextId(),action,label:catalog.get(action).title,x:Math.min(7230,originX+i%4*195),y:Math.min(4030,originY+Math.floor(i/4)*120)};
       graph.nodes.push(node);
       if(previous)graph.edges.push({from:previous,to:node.id});
       previous=node.id;selected=node.id;
@@ -148,10 +174,10 @@ window.mountWorkflowEditor = (parent, api, options) => {
   function renderPalette(){
     list.replaceChildren();
     const query=search.value.trim().toLowerCase();
-    const groups=[['标准操作',[...catalog.values()].map(item=>({action:item.action,label:item.title}))],
-      ['自定义 Worker',Object.values(custom)]];
+    const groups=[...byGroup,['场景组合',recipes],['自定义 Worker',Object.values(custom)]];
     for(const [title,items] of groups){
-      const filtered=items.filter(item=>(item.label+' '+(item.actions||[item.action]).join(' ')).toLowerCase().includes(query));
+      if(category.value&&category.value!==title)continue;
+      const filtered=items.filter(item=>[title,item.label,item.description,aliases[item.action],...(item.actions||[item.action])].join(' ').toLowerCase().includes(query));
       if(!filtered.length)continue;
       add(list,'h5','',title);
       for(const item of filtered){
@@ -159,12 +185,15 @@ window.mountWorkflowEditor = (parent, api, options) => {
         const caption=add(row,'span','',item.label);
         caption.title=item.label;
         if(item.actions?.length>1)add(row,'small','flowWorkerCount',item.actions.length+'步');
-        row.draggable=true;row.title='拖到画布或点击添加';
+        row.draggable=true;
+        row.title=item.description||item.actions?.map(k=>catalog.get(k)?.title).join(' → ')||'点击添加';
+        row.setAttribute('aria-label',item.label);
         row.ondragstart=e=>{e.dataTransfer.effectAllowed='copy';e.dataTransfer.setData('text/plain',JSON.stringify(item))};
         if((item.actions||[item.action]).some(a=>graph.nodes.some(n=>n.action===a)))row.classList.add('used');
         list.append(row);
       }
     }
+    if(!list.childElementCount)add(list,'p','flowMuted',query?'没有匹配项，试试「连接」或「报表」':'还没有自定义 Worker');
   }
   function point(event){
     const bound=world.getBoundingClientRect();
@@ -182,7 +211,11 @@ window.mountWorkflowEditor = (parent, api, options) => {
   function pathBetween(a,b){
     const x1=a.x+DEFAULT_WIDTH,y1=a.y+DEFAULT_HEIGHT/2;
     const x2=b.x,y2=b.y+DEFAULT_HEIGHT/2;
-    const bend=Math.max(40,Math.abs(x2-x1)*.5);
+    if(x2<x1&&Math.abs(y2-y1)>=90){
+      const mid=(y1+y2)/2, right=x1+19, left=Math.max(3,x2-19), dy=Math.sign(y2-y1)*9;
+      return `M ${x1} ${y1} Q ${right} ${y1} ${right} ${y1+dy} V ${mid-dy} Q ${right} ${mid} ${right-10} ${mid} H ${left+10} Q ${left} ${mid} ${left} ${mid+dy} V ${y2-dy} Q ${left} ${y2} ${x2} ${y2}`;
+    }
+    const bend=Math.max(10,Math.min(42,Math.abs(x2-x1)*.5));
     return 'M '+x1+' '+y1+' C '+(x1+bend)+' '+y1+' '+(x2-bend)+' '+y2+' '+x2+' '+y2;
   }
   function path(d,cls){
@@ -228,7 +261,7 @@ window.mountWorkflowEditor = (parent, api, options) => {
     };
     element.onpointermove=e=>{
       if(!drag||drag.id!==node.id)return;
-      const at=point(e),x=Math.round(Math.max(8,Math.min(2030,at.x-drag.dx))),y=Math.round(Math.max(8,Math.min(1530,at.y-drag.dy)));
+      const at=point(e),x=Math.round(Math.max(8,Math.min(7230,at.x-drag.dx))),y=Math.round(Math.max(8,Math.min(4030,at.y-drag.dy)));
       if(x!==node.x||y!==node.y){drag.changed=true;node.x=x;node.y=y;element.style.left=x+'px';element.style.top=y+'px';drawWires()}
     };
     element.onpointerup=()=>{if(drag?.changed)dirty();drag=null;sizeWorld();renderInspector()};
@@ -237,12 +270,12 @@ window.mountWorkflowEditor = (parent, api, options) => {
       if(busy||e.target.closest('.flowPort'))return;
       if(e.key==='Enter'){selected=node.id;selectedEdge=null;highlight();renderInspector()}
       const move={ArrowLeft:[-10,0],ArrowRight:[10,0],ArrowUp:[0,-10],ArrowDown:[0,10]}[e.key];
-      if(move){e.preventDefault();node.x=Math.max(8,Math.min(2030,node.x+move[0]));node.y=Math.max(8,Math.min(1530,node.y+move[1]));dirty();render();layer.querySelector('[data-id="'+node.id+'"]').focus()}
+      if(move){e.preventDefault();node.x=Math.max(8,Math.min(7230,node.x+move[0]));node.y=Math.max(8,Math.min(4030,node.y+move[1]));dirty();render();layer.querySelector('[data-id="'+node.id+'"]').focus()}
     };
   }
   function sizeWorld(){
-    const x=Math.max(800,scroll.clientWidth,...graph.nodes.map(n=>n.x+DEFAULT_WIDTH+60));
-    const y=Math.max(440,scroll.clientHeight,...graph.nodes.map(n=>n.y+DEFAULT_HEIGHT+70));
+    const x=Math.max(800,scroll.clientWidth,...graph.nodes.map(n=>n.x+DEFAULT_WIDTH+32));
+    const y=Math.max(440,scroll.clientHeight,...graph.nodes.map(n=>n.y+DEFAULT_HEIGHT+40));
     world.style.width=x+'px';world.style.height=y+'px';
     svg.setAttribute('width',String(x));svg.setAttribute('height',String(y));
   }
@@ -255,7 +288,10 @@ window.mountWorkflowEditor = (parent, api, options) => {
       n.style.left=node.x+'px';n.style.top=node.y+'px';
       const glyph=add(n,'span','flowNodeIcon');glyph.innerHTML=icon(actionIcons[node.action]||'Terminal');
       const text=add(n,'div','flowNodeLabel');
-      add(text,'strong','',node.label);if(node.label!==catalog.get(node.action).title)add(text,'small','',catalog.get(node.action).title);
+      add(text,'strong','',node.label);
+      const option=catalog.get(node.action).option;
+      if(option)add(text,'small','',(option.choices.find(([v])=>v===node.args?.[option.key])||option.choices[0])[1]);
+      else if(node.label!==catalog.get(node.action).title)add(text,'small','',catalog.get(node.action).title);
       const input=btn('',()=>{if(connecting)connect(connecting.from,node.id)},'flowPort in');
       input.dataset.node=node.id;input.setAttribute('aria-label','连接到 '+node.label);n.append(input);
       let linkedByDrag=false;
@@ -296,7 +332,32 @@ window.mountWorkflowEditor = (parent, api, options) => {
     const input=add(label,'input');input.value=node.label;input.maxLength=32;
     input.onchange=()=>{const value=input.value.trim();if(value){node.label=value;dirty();render()}else input.value=node.label};
     add(property,'div','flowPropertyLabel','执行类型');
-    add(property,'strong','',catalog.get(node.action).title);
+    const meta=catalog.get(node.action);
+    add(property,'strong','',meta.title);
+    const describe=add(property,'p','flowDescription',meta.description||'');
+    const option=meta.option;
+    if(option){
+      const field=add(property,'label','flowOption',option.label);
+      const choice=add(field,'select');
+      for(const [value,title] of option.choices)choice.add(new Option(title,String(value)));
+      choice.value=String(node.args?.[option.key]??option.choices[0][0]);
+      const explain=()=>{
+        const target=option.choices[choice.selectedIndex][1];
+        describe.textContent={
+          probe:'从服务器本机请求'+target+'，记录状态和响应时间。',
+          latency:'从本机连续请求'+target+' 5 次，统计成功数、中位数和最慢值。',
+          traffic:'汇总最近 '+target+' 的已采集请求、4xx 和 5xx。',
+          trend:'对比相邻两个 '+target+' 时段的流量和 5xx。',
+          slo:'用最近 5 分钟已有采样与 '+target+' 上限比较。无请求时不判达标。',
+          query:'按页面统计离线日志，显示'+target+'最多的五项。'
+        }[node.action]||meta.description;
+      };
+      explain();
+      choice.onchange=()=>{
+        const value=option.choices[choice.selectedIndex][0];
+        node.args={[option.key]:value};explain();dirty();renderNodes();
+      };
+    }
     add(property,'div','flowPropertyLabel','前置节点');
     const inputs=graph.edges.filter(e=>e.to===node.id);
     if(!inputs.length)add(property,'p','flowMuted','无');

@@ -90,7 +90,14 @@ function goalEvidence(step) {
   if(step.action==='alerts')return e.recent.map(r=>r.k+' · '+r.desc+' · '+(r.end?'已结束':r.status)).join('\n')||'暂无告警记录';
   if(step.action==='traffic')return '近 '+e.seconds+' 秒内有 '+e.samples+' 次采样\n请求 '+e.requests+' · 4xx '+e['4xx']+' · 5xx '+e['5xx'];
   if(step.action==='history')return e.days_requests_5xx.map(r=>r[0]+' · 请求 '+r[1]+' · 5xx '+r[2]).join('\n')||'暂无归档';
-  return JSON.stringify(e);
+  function show(v){
+    if(v===null)return '—';
+    if(typeof v==='boolean')return v?'是':'否';
+    if(Array.isArray(v))return v.map(show).join(' / ');
+    if(typeof v==='object')return Object.entries(v).map(([key,value])=>key+' '+show(value)).join(' · ');
+    return String(v);
+  }
+  return Object.entries(e).map(([key,v])=>key+'    '+show(v)).join('\n');
 }
 
 // Disambiguate stored metrics from the input file. The model still evaluates
@@ -164,7 +171,10 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
   const symbols = {
     check:'ShieldCheck', report:'FileText', backup:'Database', restore:'History',
     sync:'Database', rotate:'Layers', deploy:'Box', compare:'ChartColumn',
-    restart:'RotateCw', repair:'Activity', query:'ChartColumn', live:'Activity', traffic:'Activity', alerts:'ShieldCheck', database:'Database', backups:'Database', history:'History'
+    restart:'RotateCw', repair:'Activity', live:'Activity',containers:'Box',load:'Activity',capacity:'Layers',pressure:'Activity',sockets:'Activity',
+    probe:'Search',latency:'History',traffic:'ChartColumn',trend:'ChartColumn',slo:'ShieldCheck',acceptance:'ShieldCheck',
+    database:'Database',connections:'Database',locks:'Search',dbstats:'ChartColumn',vacuum:'Database',
+    query:'Search',history:'History',freshness:'History',reconcile:'Layers',alerts:'Activity',backups:'Database'
   };
   const recoveryStages = [
     {title:'核对故障', action:'probe', status:'waiting'},
@@ -220,7 +230,8 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
   connectAI.hidden=true;
   headerStatus.append(connectAI);
   const sampled=add(headerStatus,'span','automationSample','—');
-  const editorButton=btn('编辑工作流',openEditor,'automationBack','Layers');
+  const editorButton=btn('Worker 库',openEditor,'opsManualToggle opsLibrary','Box');
+  const librarySize=add(editorButton,'span','opsLibrarySize');
   editorButton.disabled=true;headerStatus.append(editorButton);
 
   const runtime=add(workspace,'div','automationRuntime');
@@ -322,7 +333,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
   question.setAttribute('aria-label','运维任务');
   const actionRow=add(composer,'div','automationActions');
   const manualToggle=btn('手动编排',()=>{manualPanel.open=!manualPanel.open},'opsManualToggle','Layers');
-  actionRow.append(manualToggle);
+  actionRow.append(editorButton,manualToggle);
   const keyTip=add(actionRow,'span','opsKeyTip',/Mac/.test(navigator.platform)?'⌘ Enter':'Ctrl Enter');
   keyTip.setAttribute('aria-hidden','true');
   const previewButton=add(actionRow,'button','automationPrimary','生成计划');
@@ -631,7 +642,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
   };
   manualPanel.append(tools,timingBar,permissions);
   const manualActions=add(manualPanel,'div','automationActions');
-  manualActions.append(editorButton,previewButton);
+  manualActions.append(previewButton);
   const shortcuts=add(form,'div','opsSuggestions');
   for(const [label,symbol,example] of [
     ['全面检查','ShieldCheck','展示一套完整的自动化运维全过程'],
@@ -686,6 +697,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     const graph=preview?.graph||data.workflow?.graph||null;
     recentBox.hidden=runtime.hidden=board.hidden=history.hidden=header.hidden=true;
     editorHost.hidden=false;
+    editorHost.scrollIntoView({block:'nearest'});
     editor=window.mountWorkflowEditor(editorHost,api,{
       graph,catalog:snapshot.catalog, workers:snapshot.workers,flows:snapshot.flows,
       onBack:closeEditor,
@@ -982,7 +994,17 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     ]) {
       add(fields,'dt','',label);add(fields,'dd','',value);
     }
+    const meta=snapshot?.catalog?.find(item=>item.action===step.action);
     let text=commandLabels[step.action]||'—';
+    if(selectedStep.lane==='workflow'&&meta?.description&&(meta.readonly||step.action==='acceptance')){
+      text=step.effect||meta.description;
+      if(!step.effect&&meta.option&&step.args?.[meta.option.key]!==undefined)text=meta.title;
+    }
+    if(meta?.option){
+      const {label,key,choices}=meta.option;
+      const selected=choices.find(([v])=>v===step.args?.[key])||(!step.why&&choices[0]);
+      if(selected){add(fields,'dt','',label);add(fields,'dd','',selected[1])}
+    }
     if(step.action==='recover'){
       text=record?.observed==='unhealthy'?'docker compose restart --timeout 10 web':'docker compose start web';
     }
@@ -1121,7 +1143,8 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     const readonly=!canPlan()||Boolean(selectedRun);
     form.hidden=readonly;
     planActions.hidden=readonly||!preview;
-    editorButton.hidden=readonly;
+    librarySize.textContent=snapshot.catalog?.length||'';
+    editorButton.hidden=readonly||hasText;
     editorButton.disabled=working||hasText;
     modes.hidden=!preview;
     newMode.disabled=working;

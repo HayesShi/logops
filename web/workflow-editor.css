@@ -65,3 +65,24 @@
 
 .station .flowEditor.busy .flowPalette,.station .flowEditor.busy .flowWorld,.station .flowEditor.busy .flowProperty{pointer-events:none;opacity:.75}
 .station .flowWorkerCount{font:10px Consolas,monospace;color:#627d99;margin-left:auto;white-space:nowrap}
+.station.opsPage .stationBody:has(.automationEditorHost:not([hidden])){width:min(97%,1490px);margin-top:16px}
+.station .flowEditor{border-radius:15px;border-color:#e0e0ed;box-shadow:0 12px 35px #39357909}
+.station .flowToolbar,.station .flowInspector,.station .flowPalette{background:#fbfbff;border-color:#e5e5f0}
+.station .flowToolbar button,.station .flowToolbar input,.station .flowToolbar select,.station .flowSearch,.station .flowProperty input,.station .flowOption select,.station .flowCategory{border-radius:8px;border:1px solid #dcdceb;background:#fff;padding:8px 10px;color:#45435f}
+.station .flowToolbar .flowPrimary,.station .flowWorkerForm button{color:white;background:#6654d9;border-color:#6654d9}
+.station .flowNotice{color:#514d77;background:#f5f4ff;border-color:#e2dff8}
+.station .flowPalette h4{display:flex;align-items:center;justify-content:space-between}
+.station .flowTotal{font-size:12px;background:#eeeaff;border-radius:18px;color:#6249c4;padding:3px 10px}
+.station .flowCategory,.station .flowOption select{width:100%;font:inherit;margin:0 0 7px}
+.station .flowOption select{display:block;margin-top:6px}
+.station .flowDescription{color:#62617b;line-height:1.7;margin:8px 0 17px;font-size:12px}
+.station .flowPaletteList{overflow:auto;max-height:clamp(310px,42vh,510px);padding-right:5px;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#cccbe2 transparent}
+.station .flowPaletteList h5{margin:0;padding:10px 0;color:#635e88;font-size:12px;background:#fbfbff;position:sticky;top:0}
+.station button.flowPaletteItem{border:1px solid #e2e3ef;box-shadow:0 2px 4px #43417704;padding:9px;border-radius:8px;color:#30334d}
+.station button.flowPaletteItem:hover{background:#f1efff;border-color:#b7adea}
+.station button.flowPaletteItem svg{color:#6755ca}
+.station .flowNode{border-radius:12px;border:1px solid #d8d9ea;box-shadow:0 4px 15px #3935790e}
+.station .flowNode.selected{background:#f6f4ff;outline:2px solid #7360dd}
+.station .flowNode .flowNodeIcon{background:#f1eeff;color:#6553cc;border-radius:8px}
+@media(min-width:1081px){.station .flowLayout{grid-template-columns:212px minmax(0,1fr) 228px}}
+@media(max-width:450px){.station .flowPaletteList{padding:2px 0}.station button.flowPaletteItem{width:auto}}
