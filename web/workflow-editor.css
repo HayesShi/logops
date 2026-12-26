@@ -86,3 +86,8 @@
 .station .flowNode .flowNodeIcon{background:#f1eeff;color:#6553cc;border-radius:8px}
 @media(min-width:1081px){.station .flowLayout{grid-template-columns:212px minmax(0,1fr) 228px}}
 @media(max-width:450px){.station .flowPaletteList{padding:2px 0}.station button.flowPaletteItem{width:auto}}
+.station .flowWires .flowWire.conditional{stroke:#8855cf;stroke-dasharray:5 4}
+.station .flowRuleBadge{position:absolute;left:5px;bottom:calc(100% + 6px);max-width:175px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11px;padding:3px 8px;border-radius:6px;background:#eee8ff;color:#6039ad}
+.station .flowProperty .flowOption{margin-top:8px}
+.station .flowInspector .flowCopy{font-size:12px;padding:7px 10px;margin-top:12px;background:#f1efff;color:#5841be;border-radius:7px}
+.station .flowInspector{max-height:clamp(520px,70vh,780px);overflow:auto}

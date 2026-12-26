@@ -22,6 +22,17 @@ function readDelayNumber(raw){
   return (parts[0]?digits.indexOf(parts[0]):1)*10+(parts[1]?digits.indexOf(parts[1]):0);
 }
 
+function intervalProblem(mode,value,limit=0){
+  if(mode!=='repeat'&&mode!=='delay')return '';
+  const seconds=Number(value);
+  const min=mode==='repeat'?(limit>=1&&limit<=10?5:10):1;
+  if(!Number.isInteger(seconds)||seconds<min||seconds>86400){
+    if(mode==='repeat')return '重复间隔最短 '+min+' 秒，请输入 '+min+' 到 86400 之间的整数。';
+    return '倒计时请输入 1 到 86400 之间的整数秒数。';
+  }
+  return '';
+}
+
 function timingRequest(text,now=new Date()){
   // Recognize a cadence independently of the goal. Keep log time ranges intact.
   text=text.normalize('NFKC');
@@ -32,13 +43,17 @@ function timingRequest(text,now=new Date()){
     if(/别定时|不要定时|先别执行|取消定时|取消预约|不用每|不要每|别每|不需要每|不想每|别再|不要执行/.test(text))
       return {error:'未开启重复任务。已有的任务可点「停止重复」。'};
     const interval=(every[1]==='半'?0.5:readDelayNumber(every[1]||'一'))*({分钟:60,小时:3600,刻钟:900}[every[2]]||1);
-    if(!Number.isInteger(interval)||interval<10||interval>86400)return {error:'重复间隔可以设为 10 秒到 24 小时。'};
-    if(/(?:秒|分钟|小时)后|明天|后天|每天|每周|(?:点|:\d\d)\s*(?:开始|起)|只跑|一共|共跑|持续\d|执行完就停/.test(text))
-      return {error:'重复任务会立即开始，持续到你停止或配对结束。请去掉额外的起止条件。'};
+    const rounds=text.match(/(?:只跑|共跑|一共(?:跑|执行)?|总共(?:跑|执行)?|连跑|连续(?:跑|执行)?|只执行|共执行|只做|共做|只)\s*([0-9零一二两三四五六七八九十百]+)\s*(?:次|轮|遍)(?:后|就)?(?:停止|结束|停下|停)?/);
+    const limit=rounds?readDelayNumber(rounds[1]):0;
+    if(rounds&&(!Number.isInteger(limit)||limit<1||limit>100))return {error:'请选择 1 到 100 轮。'};
+    if(rounds)text=text.replace(rounds[0],'');
+    if(intervalProblem('repeat',interval,limit))return {error:intervalProblem('repeat',interval,limit)};
+    if(/(?:秒|分钟|小时)后|明天|后天|每天|每周|(?:点|:\d\d)\s*(?:开始|起)|只跑|一共|共跑|总共|连续|只执行|持续\d|执行完就停|\d+轮后停/.test(text))
+      return {error:'重复任务从现在开始，例如「每十秒检查网页，只跑两轮」。'};
     const core=text.replace(every[0],' ').replace(/^(?:[^，。]*?(?:演示|展示|示范)[^，。]*?功能\s*)?(?:定时|自动|帮我|给我|请|做一遍|做一次|跑一次|来一次|[，,、。！\s])*/,'').trim();
     const health=/(?:体检|巡检|健康检查|检查服务|检查网站|检查网页|检查系统|系统.{0,6}正常|网站.{0,6}正常)/.test(core)
       &&!/(?:备份|恢复|更新|重建|清理|删除|归档|对比|只看|不用|不要|别查|不查|跳过)/.test(core);
-    return {interval,delay:0,goal:core,health};
+    return {interval,limit,delay:0,goal:core.replace(/[，,、\s]+$/,''),health};
   }
   const relative=text.match(/([0-9零一二两三四五六七八九十]+)\s*(秒钟?|分钟|小时)\s*(?:以?后|之后|倒计时|再开始|再执行)/);
   const clock=text.match(/(?:今天|今晚|下午|上午|晚上|中午|早上|到|在|定时|定在|^)\s*([0-9零一二两三四五六七八九十]{1,3})(?:[:：](\d{2})|点(?:([0-9零一二两三四五六七八九十]{1,3})分?|半)?)(?=钟|左右|整|开始|执行|启动|自动|帮|检查|跑|再|[，。,\s]|$)/);
@@ -359,9 +374,21 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
   delayBox.type='number';delayBox.min=1;delayBox.max=86400;delayBox.value=10;
   delayBox.setAttribute('aria-label','等待秒数');
   const delayLabel=add(timingBar,'span','','秒后启动');
+  const roundLimit=add(timingBar,'select');
+  roundLimit.setAttribute('aria-label','重复轮数');
+  roundLimit.add(new Option('手动停止','0'));
+  for(let n=1;n<=100;n++)roundLimit.add(new Option('共 '+n+' 轮',String(n)));
   const clockBox=add(timingBar,'input');
   clockBox.type='time';clockBox.setAttribute('aria-label','今天启动时间');
   const timingHelp=add(timingBar,'span','timingHelp');
+  timingHelp.id='opsTimingHelp';
+  timingHelp.setAttribute('role','status');
+  delayBox.setAttribute('aria-describedby',timingHelp.id);
+  const fixInterval=btn('改为 10 秒',()=>{
+    delayBox.value=delayBox.min;timingChanged();delayBox.focus();
+  },'automationOutline');
+  timingBar.append(fixInterval);
+  let reservationError='';
   const timedTask=add(form,'div','timedTask');
   const appointment=add(workflowLane,'div','timedTask');
   const remaining=add(appointment,'strong');
@@ -376,34 +403,50 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     const repeat=timingMode.value==='repeat';
     delayBox.hidden=delayLabel.hidden=!repeat&&timingMode.value!=='delay';
     delayLabel.textContent=repeat?'秒一次，立即开始':'秒后启动';
-    delayBox.min=repeat?10:1;
+    roundLimit.hidden=!repeat||!snapshot?.bounded_repeat;
+    const minInterval=Number(roundLimit.value)>0&&Number(roundLimit.value)<=10?5:10;
+    delayBox.min=repeat?minInterval:1;
+    fixInterval.textContent='改为 '+minInterval+' 秒';
     delayBox.setAttribute('aria-label',repeat?'间隔秒数':'等待秒数');
     clockBox.hidden=timingMode.value!=='at';
-    timingHelp.textContent=(timingMode.value==='at'?'今天 · 浏览器当地时间':
+    const problem=intervalProblem(timingMode.value,delayBox.value,Number(roundLimit.value));
+    delayBox.setAttribute('aria-invalid',String(Boolean(problem)));
+    timingHelp.classList.toggle('invalid',Boolean(problem));
+    timingHelp.textContent=problem||(repeat?'最短 '+minInterval+' 秒，上一轮未完成时跳过本轮。':
+      timingMode.value==='at'?'今天 · 浏览器当地时间':
       timingMode.value==='delay'?'从确认后开始计时':'');
+    fixInterval.hidden=!repeat||!problem;
     timedTask.hidden=!suggested||timingMode.value==='now'||Boolean(timingIssue);
     timedTask.textContent=timedTask.hidden?'':'演示任务 · '+timedGoal;
   }
   function readTiming(){
+    reservationError='';
     const parsed=timingRequest(question.value.trim());
     timingIssue=parsed?.error||'';
     timedGoal=parsed?.goal??question.value.trim();
     suggested=Boolean(parsed?.demo);
     repeatHealth=Boolean(parsed?.health);
     timingMode.value=parsed?.interval?'repeat':parsed?.at?'at':parsed&&!timingIssue?'delay':'now';
+    roundLimit.value=String(parsed?.limit||0);
     if(parsed?.interval)delayBox.value=parsed.interval;
     if(parsed?.at)clockBox.value=parsed.at.toTimeString().slice(0,5);
     if(parsed?.delay)delayBox.value=parsed.delay;
     timeFields();
   }
-  for(const field of [timingMode,delayBox,clockBox])field.oninput=()=>{
-    timingIssue='';timeFields();updateControls();
-  };
+  function timingChanged(event){
+    if(event?.target===timingMode&&timingMode.value==='repeat'&&snapshot?.bounded_repeat)roundLimit.value='2';
+    timingIssue='';reservationError='';taskNotice.textContent='';
+    timeFields();updateControls();
+  }
+  for(const field of [timingMode,delayBox,clockBox,roundLimit])field.oninput=timingChanged;
   function getDelay(){
     if(timingIssue)throw Error(timingIssue);
+    if(timingMode.value==='repeat'&&Number(roundLimit.value)&&!snapshot?.bounded_repeat)
+      throw Error('当前服务不支持限定轮数，请更新后再试。');
     if(timingMode.value==='now')return 0;
     let seconds=Number(delayBox.value);
-    if(timingMode.value==='repeat'&&seconds<10)throw Error('重复间隔最短为 10 秒。');
+    const problem=intervalProblem(timingMode.value,delayBox.value,Number(roundLimit.value));
+    if(problem)throw Error(problem);
     if(timingMode.value==='at'){
       const date=new Date();
       const [h,m]=clockBox.value.split(':').map(Number);
@@ -422,8 +465,8 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     cancelTimer.textContent=n?'停止重复':'取消定时';
     if(n){
       const period=n%3600===0?n/3600+' 小时':n%60===0?n/60+' 分钟':n+' 秒';
-      remaining.textContent='每 '+period+' 一次';
-      const progress=schedule.status==='starting'?'正在执行第 '+(schedule.runs+1)+' 轮':
+      remaining.textContent='每 '+period+' 一次'+(schedule.limit?' · 共 '+schedule.limit+' 轮':'');
+      const progress=schedule.status==='starting'?'正在执行第 '+(schedule.attempts||schedule.runs+1)+' 轮':
         (schedule.runs?'已启动 '+schedule.runs+' 轮 · ':'')+'下次 '+when;
       appointmentText.textContent=originalGoal(schedule.title)+' · '+progress+(schedule.error?' · '+schedule.error:'');
       cancelTimer.disabled=changingSchedule;
@@ -469,12 +512,12 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     },delay*1000);
   }
   async function reserve(payload,delay,title){
-    changingSchedule=true;busy=true;updateControls();
+    reservationError='';changingSchedule=true;busy=true;updateControls();
     try{
       const repeat=timingMode.value==='repeat';
       if(repeat&&!snapshot.repeat_supported)throw Error('演示台版本过旧，请更新代码并重新启动演示台。');
       if(snapshot.scheduler){
-        const result=await api('automation',{...payload,action:'schedule',delay:repeat?0:delay,interval:repeat?delay:0});
+        const result=await api('automation',{...payload,action:'schedule',delay:repeat?0:delay,interval:repeat?delay:0,limit:repeat?Number(roundLimit.value):0});
         schedule=result.schedule;serverOffset=result.server_time-Date.now()/1000;
       }else localAppointment(payload,delay,title);
       hiddenRun=snapshot.workflows[0]?.id;
@@ -482,7 +525,12 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
       preview=null;draft.hidden=true;requests=[];needsReview=false;revising=false;
       question.value='';resetScope();clearFollow();readTiming();
       taskNotice.textContent='';renderGraphs(true);
-    }catch(error){taskNotice.textContent=error.message}
+    }catch(error){
+      if(preview&&payload.token){
+        reservationError=error.message;
+        if(/失效|过期/.test(reservationError))preview.expiresAt=0;
+      }else taskNotice.textContent=error.message;
+    }
     finally{changingSchedule=false;busy=false;drawAppointment();updateControls()}
   }
   readTiming();
@@ -581,12 +629,23 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
   const taskTimeline=add(workflowLane,'div','automationTimeline automationFlow');
   const planActions=add(workflowLane,'div','automationActions automationConfirm');
   const planNotice=add(planActions,'span','automationPlanNotice');
+  planNotice.setAttribute('role','status');
+  const renew=btn('重新校验',async()=>{
+    if(!preview?.graph||busy||running||waiting())return;
+    busy=true;reservationError='';updateControls();
+    try{
+      const fresh=await api('automation',{action:'graph-preview',graph:preview.graph});
+      showPlan(fresh);taskNotice.textContent='校验通过，请核对后确认。';
+      renderGraphs(true);
+    }catch(error){reservationError=error.message}
+    finally{busy=false;updateControls()}
+  },'automationOutline');
   const reuse=btn('重填原话',()=>{
     question.value=requests[0];readTiming();
     switchMode(false);
   },'automationOutline');
   const launchButton=btn('执行计划',executePlan,'automationPrimary','Play');
-  planActions.append(reuse,launchButton);
+  planActions.append(reuse,renew,launchButton);
   planActions.hidden=true;
 
   const recoveryLane=add(canvas,'section','automationLane');
@@ -699,7 +758,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     editorHost.hidden=false;
     editorHost.scrollIntoView({block:'nearest'});
     editor=window.mountWorkflowEditor(editorHost,api,{
-      graph,catalog:snapshot.catalog, workers:snapshot.workers,flows:snapshot.flows,
+      graph,catalog:snapshot.catalog,branching:snapshot.branching, workers:snapshot.workers,flows:snapshot.flows,
       onBack:closeEditor,
       onApply:plan=>{
         if(disposed)return;
@@ -711,6 +770,8 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
   }
 
   function switchMode(adjust){
+    // The text planner accepts a list, so preserve parameters and conditional edges in the editor.
+    if(adjust&&preview?.source==='可视化编排'){openEditor();return;}
     revising=adjust;
     question.placeholder=adjust?'补充要求，例如「去掉最后一步」或「加一次巡检」':placeholder;
     taskNotice.textContent='';
@@ -720,6 +781,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
 
   function showPlan(plan, prompts=requests){
     summaryBox.hidden=true;
+    reservationError='';
     preview={...plan,expiresAt:Date.now()+300000};
     needsReview=false;
     requests=prompts;
@@ -738,7 +800,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     for(const step of plan.steps){
       const row=add(effects,'li');
       add(row,'b','',step.title);
-      add(row,'span','',step.effect);
+      add(row,'span','',(step.condition?'仅当 '+step.condition+' 时执行。':'')+step.effect);
     }
     draft.hidden=false;
     question.value='';
@@ -845,7 +907,9 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     if(launchButton.disabled)return;
     const plan=preview;
     let delay;
-    try{delay=getDelay()}catch(error){taskNotice.textContent=error.message;return}
+    try{delay=getDelay()}catch(error){
+      reservationError=error.message;manualPanel.open=true;updateControls();return;
+    }
     if(delay){
       await reserve({action:'execute',token:plan.token},delay,plan.steps.map(s=>s.title).join(' → '));
       return;
@@ -863,7 +927,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
       const result=await api('automation',{action:'execute',token:plan.token});
       taskNotice.textContent=result.message||'请核对执行记录';
       const restored=result.steps?.find(step=>step.action==='restore'&&step.status==='ok');
-      if(restored){
+      if (restored){
         const rows=restored.detail.match(/rows=(\d+)/);
         taskNotice.textContent+=' · 临时库还原校验通过'+(rows?'，共 '+Number(rows[1]).toLocaleString()+' 行':'');
       }
@@ -927,6 +991,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
       const number=add(top,'span','automationNodeIndex',String(i+1).padStart(2,'0'));
       number.title='执行顺序';
       add(item,'strong','',step.title);
+      if(step.condition)add(item,'small','stepRule',step.condition);
       const bottom=add(item,'span','automationNodeBottom');
       bottom.append(badge(document.createDocumentFragment(),step.status,names[step.status]||step.status));
       if(typeof step.elapsed==='number')add(bottom,'time','',step.elapsed+'s');
@@ -988,6 +1053,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     const record=selectedStep.lane==='recovery'?data.recovery:data.workflow;
     for(const [label,value] of [
       ['作用域','当前 Logops 项目'],
+      ...(step.condition?[['执行条件',step.condition]]:[]),
       ['开始时间',stamp(step.started)],
       ['结束时间',stamp(step.ended)],
       ['耗时',typeof step.elapsed==='number'?step.elapsed+'s':'—']
@@ -1108,7 +1174,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     const expired=preview && preview.expiresAt<=Date.now();
     const working=busy||running||waiting();
     const timed=timingMode.value!=='now';
-    timingMode.disabled=delayBox.disabled=clockBox.disabled=working;
+    timingMode.disabled=delayBox.disabled=clockBox.disabled=roundLimit.disabled=working;
     timingBar.hidden=waiting();
     autoHint.hidden=true;
     workspace.classList.add('simpleGoals');
@@ -1148,7 +1214,9 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     editorButton.disabled=working||hasText;
     modes.hidden=!preview;
     newMode.disabled=working;
-    editMode.disabled=working||Boolean(expired);
+    const visual=preview?.source==='可视化编排';
+    editMode.textContent=visual?'编辑工作流':'调整当前计划';
+    editMode.disabled=working||Boolean(expired)||(visual&&hasText);
     newMode.setAttribute('aria-pressed',String(!revising));
     editMode.setAttribute('aria-pressed',String(revising));
     presets.hidden=revising;
@@ -1165,16 +1233,30 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     toggle.textContent=snapshot.recovery.enabled?'关闭自动恢复':'开启自动恢复';
     toggle.classList.toggle('enabled',snapshot.recovery.enabled);
     question.disabled=readonly||working;
-    previewButton.disabled=question.disabled||otherJob||!hasText||Boolean(revising&&expired);
+    const problem=intervalProblem(timingMode.value,delayBox.value,Number(roundLimit.value));
+    manualActions.hidden=Boolean(preview)&&!hasText&&!revising;
+    previewButton.disabled=question.disabled||otherJob||!hasText||Boolean(revising&&expired)||Boolean(problem);
     autoButton.disabled=autoButton.hidden||previewButton.disabled;
-    launchButton.disabled=question.disabled||!preview||otherJob||hasText||revising||needsReview||Boolean(expired);
+    launchButton.disabled=question.disabled||!preview||otherJob||hasText||revising||needsReview||Boolean(expired||problem);
+    renew.hidden=!expired||!preview?.graph||needsReview||hasText||revising;
+    renew.disabled=working||otherJob;
+    launchButton.hidden=!renew.hidden;
     reuse.hidden=!requests.length;
     reuse.disabled=working;
-    if(expired)planNotice.textContent='计划已过期，请重新生成或在编辑器中校验。';
-    else if(needsReview)planNotice.textContent='上次计划仅供参考，请重新生成。';
-    else if(revising)planNotice.textContent='请先更新计划。';
-    else if(hasText)planNotice.textContent='请先生成新计划。';
-    else planNotice.textContent='';
+    let notice='';
+    if(needsReview)notice='请先核对执行历史，再重新生成计划。';
+    else if(revising)notice='请先更新计划。';
+    else if(hasText)notice='请先生成新计划。';
+    else if(changingSchedule)notice='正在提交定时任务…';
+    else if(reservationError)notice=reservationError;
+    else if(expired)notice='确认时间已过，流程还在。请重新校验。';
+    else if(problem)notice=manualPanel.open?problem:'请展开「手动编排」修改时间。'+problem;
+    else if(preview&&timingMode.value==='repeat'){
+      const backups=preview.steps.some(step=>step.action==='backup');
+      notice='确认后立即开始，每 '+delayBox.value+' 秒执行一次。'+(Number(roundLimit.value)?'共 '+roundLimit.value+' 轮，到时自动停止。':'')+(backups?'每轮都会新建一份全库备份。':'')+'可随时停止重复。';
+    }
+    if(planNotice.textContent!==notice)planNotice.textContent=notice;
+    planNotice.classList.toggle('invalid',Boolean(problem||reservationError||expired));
     for(const b of presets.children)b.disabled=question.disabled;
     for(const b of historyRows.querySelectorAll('button'))b.disabled=busy||running;
   }
@@ -1187,6 +1269,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
       if(disposed)return;
       const firstLoad=!snapshot;
       snapshot=value;
+      if(firstLoad)timeFields();
       syncSchedule(value);
       if(firstLoad&&!value.schedule?.run&&value.workflows[0]?.status!=='running')hiddenRun=value.workflows[0]?.id;
       provider.classList.toggle('online',value.ai);

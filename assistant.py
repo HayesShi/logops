@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from urllib.parse import urlsplit, parse_qs
-from workflows import linear_graph, validate_graph, graph_steps, valid_name
+from workflows import linear_graph, validate_graph, graph_steps, valid_name, skip_reason
 from database import read_overview, read_rows, backup_inventory
 import goal_agent
 import worker_catalog as wc
@@ -212,6 +212,7 @@ def workflow_result(plan):
         del state["workflows"][20:]
         save()
     backup_id = None
+    executed = {s['node_id']: s for s in steps}
     failed = False
     try:
         for index, action in enumerate(actions):
@@ -219,6 +220,10 @@ def workflow_result(plan):
                 step_update(index, "skipped", "前置任务失败，停止后续操作")
                 continue
             try:
+                reason = skip_reason(plan["graph"]["edges"], executed, steps[index]["node_id"])
+                if reason:
+                    step_update(index, "skipped", reason)
+                    continue
                 if action == "restore" and "backup" in actions and backup_id is None:
                     step_update(index, "error", "本次备份没有可验证的归档标识")
                     failed = True
@@ -244,9 +249,10 @@ def workflow_result(plan):
             result = copy.deepcopy(active_workflow)
         audit("任务编排", "失败" if failed else "成功")
     completed = sum(step["status"] == "ok" for step in result["steps"])
+    skipped = sum(step["status"] == "skipped" for step in result["steps"])
     return {
         "message": ("已完成" if not failed else "任务已停止") +
-                   f" · {completed}/{len(actions)} 步成功",
+                   f" · {completed}/{len(actions)} 步成功" + (f"，跳过 {skipped} 步" if skipped else ""),
         "refresh": any(step["status"] == "ok" and step["action"] in ("report", "deploy")
                        for step in result["steps"]),
         "source": plan["source"], "workflow": result, "steps": result["steps"],
@@ -408,7 +414,7 @@ def automation_view(role):
                          else all(s.get("action") in catalog for s in w["steps"]))]
         return {
             "role": role, "ai": bool(key) and role in ("管理员", DEMO_ROLE),
-            "scheduler": True, "auto_review": True, "agent_rules": True, "repeat_supported": True, "server_time": time.time(),
+            "scheduler": True, "auto_review": True, "agent_rules": True, "repeat_supported": True, "bounded_repeat": True, "branching": True, "server_time": time.time(),
             "schedule": (copy.deepcopy(scheduled_job["view"]) if scheduled_job
                          and scheduled_job["role"] == role else None),
             "runtime": runtime,
@@ -434,6 +440,8 @@ def preview_request(payload, user, catalog, library):
             if not entry or entry["owner"] != user or entry["expires"] <= time.monotonic():
                 raise ValueError("原计划已过期，请点新任务重新描述需求。")
             previous = entry["plan"]
+            if previous.get("source") == "可视化编排":
+                raise ValueError("请在画布里编辑工作流，以保留连线和参数。")
         workers = copy.deepcopy(library.get("workers", {}))
     # A slow model response must not block recovery, inspection or an ongoing job.
     plan = build_plan(question, catalog, key, chat, workers, previous, live.get("services"))
@@ -477,6 +485,7 @@ def fire_schedule(job):
         if scheduled_job is not job or job["view"]["status"] != "pending":
             return
         job["view"]["status"] = "starting"
+        job["view"]["attempts"] = job["view"].get("attempts", 0) + 1
     actor.name = job["user"]
     try:
         if job["role"] == DEMO_ROLE and classroom_until and time.monotonic() >= classroom_until:
@@ -514,6 +523,9 @@ def schedule_next(job):
     view = job["view"]
     now = time.monotonic()
     interval = view["interval"]
+    if view.get("limit") and view["attempts"] >= view["limit"]:
+        view.update(status="finished", reason=f"已结束 {view['attempts']} 轮，启动 {view['runs']} 次。")
+        return
     missed = max(0, int((now - job["deadline"]) // interval))
     job["deadline"] += (missed + 1) * interval
     if job["role"] == DEMO_ROLE and classroom_until and job["deadline"] >= classroom_until:
@@ -542,8 +554,12 @@ def schedule_action(payload, role, user, catalog):
             return {"error": "已有待执行的预约，请先取消或等待它启动"}
         delay = payload.get("delay")
         interval = payload.get("interval", 0)
-        if type(interval) is not int or interval != 0 and not 10 <= interval <= 86400:
-            raise ValueError("重复间隔可设置为 10 秒到 24 小时")
+        limit = payload.get("limit", 0)
+        if type(limit) is not int or not 0 <= limit <= 100 or (limit and not interval):
+            raise ValueError("重复次数请设置为 1 到 100 轮，或不设上限")
+        minimum = 5 if 1 <= limit <= 10 else 10
+        if type(interval) is not int or interval != 0 and not minimum <= interval <= 86400:
+            raise ValueError(f"当前重复间隔可设置为 {minimum} 秒到 24 小时")
         if type(delay) is not int or not (0 if interval else 1) <= delay <= 86400:
             raise ValueError("请设置一天内的启动时间")
         if role == DEMO_ROLE and classroom_until and time.monotonic()+delay >= classroom_until:
@@ -569,7 +585,7 @@ def schedule_action(payload, role, user, catalog):
             title = payload["q"]
         job["deadline"] = time.monotonic()+delay
         job["view"] = {"id": secrets.token_hex(8), "due": time.time()+delay, "interval": interval,
-                       "title": title, "status": "pending", "runs": 0}
+                       "title": title, "status": "pending", "runs": 0, "attempts": 0, "limit": limit}
         arm_schedule(job, delay)
         scheduled_job = job
         if token:

@@ -50,9 +50,37 @@ def matches(text):
             yield key
 
 
+# Rule IDs are the only persisted input. Predicates never evaluate user expressions.
+RULES = {
+    "probe": {"up": ("HTTP 200", lambda e: e["http"] == 200),
+              "down": ("非 200 或无响应", lambda e: e["http"] != 200)},
+    "latency": {"all_ok": ("5 次请求都成功", lambda e: e["成功次数"] == 5),
+                "failed": ("有请求失败", lambda e: e["成功次数"] < 5),
+                "slow": ("最慢响应超过 500 ms", lambda e: (e["成功最慢（ms）"] or 0) > 500)},
+    "live": {"healthy": ("两个服务都健康", lambda e: all(e["services"].get(k)=="healthy" for k in ("web","db"))),
+             "unhealthy": ("服务异常或未知", lambda e: any(e["services"].get(k)!="healthy" for k in ("web","db")))},
+    "traffic": {"errors": ("有 5xx", lambda e: e["5xx"]>0),
+                "empty": ("采样期间没有请求", lambda e: e["samples"]>0 and e["requests"]==0)},
+    "slo": {"breach": ("错误率超过上限", lambda e: e["采样结果"]=="超过上限"),
+            "within": ("有请求且未超标", lambda e: e["采样结果"]=="未超过上限")},
+    "backups": {"missing": ("未找到备份", lambda e: not e["recent"]),
+                "exists": ("已存在备份", lambda e: bool(e["recent"]))},
+    "locks": {"blocked": ("有阻塞会话", lambda e: e["被阻塞会话"]>0),
+              "long": ("有长事务", lambda e: e["超过 60 秒的事务"]>0)},
+    "database": {"populated": ("指标表有数据", lambda e: e["total_rows"]>0),
+                 "empty": ("指标表为空", lambda e: e["total_rows"]==0)},
+    "freshness": {"stale": ("报表缺失、为空或过期", lambda e: any(v!="不早于日志" for v in e.values()))},
+    "reconcile": {"match": ("对账一致", lambda e: e["总量与状态码分布"]=="一致"),
+                  "diff": ("对账不一致", lambda e: e["总量与状态码分布"]=="不一致")},
+    "capacity": {"low": ("可用空间不足 5 GiB", lambda e: e["磁盘可用（GiB）"]<5)},
+    "connections": {"low": ("理论剩余连接少于 10", lambda e: e["理论剩余（含预留）"]<10)},
+}
+
+
 def metadata(action, title, effect):
     group = READERS[action][1] if action in READERS else GROUPS.get(action, "管理员操作")
     item = dict(action=action, title=title, group=group, description=effect, readonly=action in READERS)
+    item["rules"] = {rule: entry[0] for rule, entry in RULES.get(action, {}).items()}
     if action in OPTIONS:
         key, label, choices = OPTIONS[action]
         item["option"] = dict(key=key, label=label, choices=list(choices.items()))

@@ -1,7 +1,7 @@
 """Validate and preserve editable worker flows before handing them to the executor."""
 import re
 from automation import DEPENDENCIES
-from worker_catalog import arguments
+from worker_catalog import arguments, READERS, RULES
 
 NODE_ID = re.compile(r"[A-Za-z0-9_-]{1,32}")
 NAME = re.compile(r"[\w .·（）()/-]{1,32}")
@@ -29,9 +29,9 @@ def validate_graph(graph, catalog):
     if not isinstance(graph, dict):
         raise ValueError("无效工作流")
     nodes, edges = graph.get("nodes"), graph.get("edges")
-    if (not isinstance(nodes, list) or not 1 <= len(nodes) <= len(catalog)
+    if (not isinstance(nodes, list) or not 1 <= len(nodes) <= 36
             or not isinstance(edges, list) or len(edges) > 60):
-        raise ValueError("请添加至少一个 Worker，每类动作在一次执行中使用一次")
+        raise ValueError("请保留 1 到 36 个节点，连线不超过 60 条")
     ids = {}
     by_action = {}
     for raw in nodes:
@@ -41,8 +41,8 @@ def validate_graph(graph, catalog):
         if (not isinstance(node_id, str) or not NODE_ID.fullmatch(node_id)
                 or node_id in ids or not isinstance(action, str) or action not in catalog):
             raise ValueError("节点标识或动作无效")
-        if action in by_action:
-            raise ValueError("每种动作在同一工作流中只能执行一次")
+        if action in by_action and action not in READERS:
+            raise ValueError(catalog[action][0] + " 在一次流程中只能添加一次")
         x, y = raw.get("x"), raw.get("y")
         if type(x) is not int or type(y) is not int or not 0 <= x <= 7400 or not 0 <= y <= 4100:
             raise ValueError("节点坐标无效")
@@ -55,21 +55,29 @@ def validate_graph(graph, catalog):
         by_action[action] = node_id
     links = set()
     ordered_edges = []
-    def add_edge(left, right):
+    def add_edge(left, right, rule='', required=False):
         if not isinstance(left, str) or not isinstance(right, str) or left == right or left not in ids or right not in ids:
             raise ValueError("连接必须指向两个不同的有效节点")
-        if (left, right) not in links:
-            links.add((left, right))
-            ordered_edges.append({"from": left, "to": right})
+        if not isinstance(rule, str) or rule and rule not in RULES.get(ids[left]["action"], {}):
+            raise ValueError("该上游节点不支持所选条件")
+        if (left, right) in links:
+            if required:
+                return
+            raise ValueError("不能重复连接同一对节点")
+        links.add((left, right))
+        edge = {"from": left, "to": right}
+        if rule:
+            edge["when"] = rule
+        ordered_edges.append(edge)
     for edge in edges:
         if not isinstance(edge, dict):
             raise ValueError("无效连接")
-        add_edge(edge.get("from"), edge.get("to"))
+        add_edge(edge.get("from"), edge.get("to"), edge.get("when", ""))
 
     # Mandatory engineering dependencies cannot be bypassed by deleting a visual wire.
     for before, after in DEPENDENCIES:
         if before in by_action and after in by_action:
-            add_edge(by_action[before], by_action[after])
+            add_edge(by_action[before], by_action[after], required=True)
 
     remaining = list(ids)
     order = []
@@ -90,8 +98,33 @@ def validate_graph(graph, catalog):
 
 def graph_steps(plan, catalog):
     nodes = {node["id"]: node for node in plan["graph"]["nodes"]}
-    return [{
-        "node_id": node_id, "action": nodes[node_id]["action"],
-        **({"args": nodes[node_id]["args"]} if "args" in nodes[node_id] else {}),
-        "title": nodes[node_id]["label"], "status": "waiting", "detail": ""
-    } for node_id in plan["order"]]
+    steps = []
+    for node_id in plan["order"]:
+        node = nodes[node_id]
+        step = dict(node_id=node_id, action=node["action"], title=node["label"], status="waiting", detail="")
+        if "args" in node:
+            step["args"] = dict(node["args"])
+        conditions = []
+        for edge in plan["graph"]["edges"]:
+            if edge["to"] == node_id and edge.get("when"):
+                parent = nodes[edge["from"]]
+                conditions.append(parent["label"] + " · " + RULES[parent["action"]][edge["when"]][0])
+        if conditions:
+            step["condition"] = " 且 ".join(conditions)
+        steps.append(step)
+    return steps
+
+
+def skip_reason(edges, executed, node_id):
+    """All incoming edges must match. A skipped branch cannot trigger a write."""
+    for edge in edges:
+        if edge["to"] != node_id:
+            continue
+        parent = executed[edge["from"]]
+        if parent["status"] != "ok":
+            return "前置节点未执行，跳过此分支：" + parent["title"]
+        if edge.get("when"):
+            label, predicate = RULES[parent["action"]][edge["when"]]
+            if not predicate(parent["evidence"]):
+                return "条件不满足：" + parent["title"] + " · " + label
+    return ""

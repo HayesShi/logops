@@ -48,6 +48,9 @@ window.mountWorkflowEditor = (parent, api, options) => {
     ['数据库拥堵',['connections','locks','dbstats','vacuum']],
     ['备份演练',['database','backup','restore']]
   ].filter(([,actions])=>actions.every(id=>catalog.has(id))).map(([label,actions])=>({label,actions}));
+  if(options.branching&&['probe','containers','locks'].every(k=>catalog.has(k))){
+    recipes.unshift({label:'异常才排查',actions:['probe','containers','locks'],rules:['down','']});
+  }
   const aliases={latency:'响应慢 卡顿 延迟 耗时',pressure:'卡顿 IO 等待 内存 PSI',containers:'内存不足 重启 OOM 崩溃',
     connections:'连接池 耗尽',locks:'卡死 阻塞 锁表',capacity:'空间不足 磁盘满',acceptance:'上线 HTTP',vacuum:'表膨胀'};
   const category=add(palette,'select','flowCategory');
@@ -140,14 +143,17 @@ window.mountWorkflowEditor = (parent, api, options) => {
     let i=1;while(nodeById('n'+i))i++;
     return 'n'+i;
   }
-  function addNode(action,label,x=null,y=null){
+  const repeatable=action=>Boolean(options.branching&&catalog.get(action)?.readonly);
+  function addNode(action,label,x=null,y=null,args){
     if(busy||!catalog.has(action))return;
-    if(graph.nodes.some(n=>n.action===action)){
-      notice.textContent='该动作已在流程中，可移动或重命名现有节点';
+    if(graph.nodes.length>=36){notice.textContent='一次最多 36 个节点';return}
+    if(!repeatable(action)&&graph.nodes.some(n=>n.action===action)){
+      notice.textContent='此操作在同一流程中只允许执行一次';
       return;
     }
     const i=graph.nodes.length;
     const node={id:nextId(),action,label,x:Math.round(x??(45+(i%4)*195)),y:Math.round(y??(50+Math.floor(i/4)*120))};
+    if(args)node.args={...args};
     node.x=Math.max(8,Math.min(7230,node.x));node.y=Math.max(8,Math.min(4030,node.y));
     graph.nodes.push(node);selected=node.id;selectedEdge=null;dirty();render();
   }
@@ -155,7 +161,8 @@ window.mountWorkflowEditor = (parent, api, options) => {
     if(busy)return;
     const actions=item.actions||[item.action];
     if(actions.length===1)return addNode(actions[0],item.label,x,y);
-    if(actions.some(action=>!catalog.has(action)||graph.nodes.some(n=>n.action===action))){
+    if(!Array.isArray(actions)||actions.length+graph.nodes.length>36){notice.textContent='一次最多 36 个节点';return}
+    if(actions.some(action=>!catalog.has(action)||(!repeatable(action)&&graph.nodes.some(n=>n.action===action)))){
       notice.textContent='组合 Worker 含已在流程中使用的动作';
       return;
     }
@@ -166,7 +173,11 @@ window.mountWorkflowEditor = (parent, api, options) => {
     actions.forEach((action,i)=>{
       const node={id:nextId(),action,label:catalog.get(action).title,x:Math.min(7230,originX+i%4*195),y:Math.min(4030,originY+Math.floor(i/4)*120)};
       graph.nodes.push(node);
-      if(previous)graph.edges.push({from:previous,to:node.id});
+      if(previous){
+        const edge={from:previous,to:node.id};
+        if(item.rules?.[i-1])edge.when=item.rules[i-1];
+        graph.edges.push(edge);
+      }
       previous=node.id;selected=node.id;
     });
     dirty();render();
@@ -189,7 +200,7 @@ window.mountWorkflowEditor = (parent, api, options) => {
         row.title=item.description||item.actions?.map(k=>catalog.get(k)?.title).join(' → ')||'点击添加';
         row.setAttribute('aria-label',item.label);
         row.ondragstart=e=>{e.dataTransfer.effectAllowed='copy';e.dataTransfer.setData('text/plain',JSON.stringify(item))};
-        if((item.actions||[item.action]).some(a=>graph.nodes.some(n=>n.action===a)))row.classList.add('used');
+        if((item.actions||[item.action]).some(a=>!repeatable(a)&&graph.nodes.some(n=>n.action===a)))row.classList.add('used');
         list.append(row);
       }
     }
@@ -215,7 +226,7 @@ window.mountWorkflowEditor = (parent, api, options) => {
       const mid=(y1+y2)/2, right=x1+19, left=Math.max(3,x2-19), dy=Math.sign(y2-y1)*9;
       return `M ${x1} ${y1} Q ${right} ${y1} ${right} ${y1+dy} V ${mid-dy} Q ${right} ${mid} ${right-10} ${mid} H ${left+10} Q ${left} ${mid} ${left} ${mid+dy} V ${y2-dy} Q ${left} ${y2} ${x2} ${y2}`;
     }
-    const bend=Math.max(10,Math.min(42,Math.abs(x2-x1)*.5));
+    const bend = Math.max(10,Math.min(42,Math.abs(x2-x1)*.5));
     return 'M '+x1+' '+y1+' C '+(x1+bend)+' '+y1+' '+(x2-bend)+' '+y2+' '+x2+' '+y2;
   }
   function path(d,cls){
@@ -227,7 +238,7 @@ window.mountWorkflowEditor = (parent, api, options) => {
       const a=nodeById(edge.from),b=nodeById(edge.to);
       if(!a||!b)continue;
       const d=pathBetween(a,b);
-      const wire=path(d,'flowWire'+(selectedEdge===edge?' selected':''));
+      path(d,'flowWire'+(edge.when?' conditional':'')+(selectedEdge===edge?' selected':''));
       const hit=path(d,'flowWireHit');
       hit.onclick=e=>{e.stopPropagation();selected=null;selectedEdge=edge;render()};
       const tip=document.createElementNS(svg.namespaceURI,'circle');
@@ -292,6 +303,11 @@ window.mountWorkflowEditor = (parent, api, options) => {
       const option=catalog.get(node.action).option;
       if(option)add(text,'small','',(option.choices.find(([v])=>v===node.args?.[option.key])||option.choices[0])[1]);
       else if(node.label!==catalog.get(node.action).title)add(text,'small','',catalog.get(node.action).title);
+      const conditional=graph.edges.filter(e=>e.to===node.id&&e.when);
+      if(conditional.length){
+        const condition=conditional.map(e=>catalog.get(nodeById(e.from).action).rules[e.when]).join(' 且 ');
+        add(n,'span','flowRuleBadge',condition).title=condition;
+      }
       const input=btn('',()=>{if(connecting)connect(connecting.from,node.id)},'flowPort in');
       input.dataset.node=node.id;input.setAttribute('aria-label','连接到 '+node.label);n.append(input);
       let linkedByDrag=false;
@@ -318,11 +334,27 @@ window.mountWorkflowEditor = (parent, api, options) => {
     layer.querySelectorAll('.flowNode').forEach(n=>n.classList.toggle('selected',n.dataset.id===selected));
     drawWires();
   }
+  function rulePicker(edge){
+    const parent=nodeById(edge.from);
+    const rules=catalog.get(parent.action)?.rules;
+    if(!options.branching||!rules||!Object.keys(rules).length)return;
+    const wrapper=add(property,'label','flowOption','执行条件');
+    const select=add(wrapper,'select');
+    select.setAttribute('aria-label',parent.label+' 的执行条件');
+    select.add(new Option('前置步骤完成后执行',''));
+    for(const [key,label] of Object.entries(rules))select.add(new Option('仅当'+label,key));
+    select.value=edge.when||'';
+    select.onchange=()=>{
+      if(select.value)edge.when=select.value;else delete edge.when;
+      dirty();renderNodes();
+    };
+  }
   function renderInspector(){
     property.replaceChildren();
     if(selectedEdge){
       add(property,'b','','连接');
       add(property,'p','',nodeById(selectedEdge.from)?.label+' → '+nodeById(selectedEdge.to)?.label);
+      rulePicker(selectedEdge);
       property.append(btn('删除连接',()=>{graph.edges=graph.edges.filter(e=>e!==selectedEdge);selectedEdge=null;dirty();render()},'flowDelete'));
       return;
     }
@@ -360,11 +392,22 @@ window.mountWorkflowEditor = (parent, api, options) => {
     }
     add(property,'div','flowPropertyLabel','前置节点');
     const inputs=graph.edges.filter(e=>e.to===node.id);
-    if(!inputs.length)add(property,'p','flowMuted','无');
+    if(!inputs.length)add(property,'p','flowMuted','无。连接前置节点后可按其结果设置条件。');
+    if(inputs.length>1)add(property,'p','flowMuted','所有前置条件同时满足才执行。');
     for(const edge of inputs){
       const line=add(property,'div','flowDependency');
       add(line,'span','',nodeById(edge.from)?.label||edge.from);
       line.append(btn('×',()=>{graph.edges=graph.edges.filter(e=>e!==edge);dirty();render()},'flowRemoveEdge'));
+      rulePicker(edge);
+    }
+    if(repeatable(node.action)){
+      property.append(btn('复制为下一步',()=>{
+        const before=graph.nodes.length;
+        const nextX=node.x+195;
+        const wrap=nextX+DEFAULT_WIDTH>Math.max(scroll.clientWidth,810);
+        addNode(node.action,node.label,wrap?45:nextX,wrap?node.y+120:node.y,node.args);
+        if(graph.nodes.length>before)connect(node.id,selected);
+      },'flowCopy'));
     }
     property.append(btn('删除节点',()=>removeNode(node.id),'flowDelete'));
   }

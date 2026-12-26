@@ -4,6 +4,11 @@ const vm=require('node:vm');
 const assert=require('node:assert/strict');
 const context={window:{}};
 vm.runInNewContext(fs.readFileSync(__dirname+'/../web/automation.js','utf8'),context);
+for(const value of ['','5','9','10.1','86401'])assert.match(context.intervalProblem('repeat',value),/最短 10 秒/);
+for(const value of ['10','60','86400'])assert.equal(context.intervalProblem('repeat',value),'');
+assert.equal(context.intervalProblem('delay','5'),'');
+assert.equal(context.intervalProblem('now','5'),'');
+assert.match(context.timingRequest('每5秒检查一次网站').error,/最短 10 秒/);
 const steps=[
  {action:'query',title:'按页面统计',args:{group:['path']},status:'ok',why:'定位故障',evidence:{
    rows:[{path:'/api/items',requests:20,'4xx':0,'5xx':4,error_pct:20,'5xx_pct':20,bytes:80}],groups:1,invalid:0,matched:20}},
@@ -64,6 +69,16 @@ assert.equal(when('半小时一次，检查服务').interval,1800);
 assert.equal(when('每半小时查最近五分钟的报错').goal,'查最近五分钟的报错');
 assert.ok(when('不要每十秒检查网页').error);
 assert.ok(when('每五秒检查服务').error);
+const twice=when('每五秒检查网站，只跑两轮');
+assert.equal(twice.interval,5);
+assert.equal(twice.limit,2);
+assert.equal(twice.goal,'检查网站');
+assert.ok(twice.health);
+assert.equal(when('每十秒执行一次巡检').limit,0);
+assert.equal(when('连续执行三次，每隔五秒检查服务').limit,3);
+assert.ok(when('每五秒检查网站，只跑十一轮').error);
+assert.ok(when('每十秒检查网站，只跑101轮').error);
+assert.ok(when('每十秒检查网站，只跑零轮').error);
 assert.equal(when('最近十分钟有没有报错'),null);
 const studio=fs.readFileSync(__dirname+'/../web/studio.js','utf8');
 const requestCode=studio.slice(studio.indexOf('let sessionEnded='),studio.indexOf('async function get('));

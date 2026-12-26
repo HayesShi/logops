@@ -28,6 +28,60 @@ class WorkerTests(unittest.TestCase):
         result = app.automation_action(dict(action="execute", token=preview["token"]), role, role)
         return preview, result
 
+    def test_branch_skips_descendants_but_keeps_an_independent_probe(self):
+        role = app.DEMO_ROLE
+        graph = app.linear_graph(["probe", "containers", "backup", "probe"], app.DEMO_TASKS)
+        graph["edges"].pop()
+        graph["edges"][0]["when"] = "down"
+        graph["nodes"][-1]["args"] = {"page": "csv"}
+        with patch.object(agent, "probe", return_value={"http": 200}) as probe, \
+                patch.object(app, "run", side_effect=AssertionError("unexpected write")):
+            preview = app.automation_action(dict(action="graph-preview", graph=graph), role, role)
+            self.assertIn("非 200", preview["steps"][2]["condition"])
+            res = app.automation_action(dict(action="execute", token=preview["token"]), role, role)
+        self.assertEqual([s["status"] for s in res["steps"]], ["ok","ok","skipped","skipped"])
+        self.assertEqual([call.args[1] for call in probe.call_args_list][-1], "csv")
+        self.assertEqual(probe.call_count, 2)
+        self.assertIn("跳过 2 步", res["message"])
+
+    def test_branch_uses_results_and_handles_a_join(self):
+        role = app.DEMO_ROLE
+        graph = app.linear_graph(["probe", "probe", "probe"], app.DEMO_TASKS)
+        graph["edges"] = [{"from": "n1", "to": "n3", "when": "down"},
+                          {"from": "n2", "to": "n3", "when": "up"}]
+        for first, expected in [(503, "ok"), (200, "skipped")]:
+            with patch.object(agent, "probe", side_effect=[{"http": first}, {"http": 200}, {"http": 200}]):
+                plan = app.automation_action(dict(action="graph-preview", graph=graph), role, role)
+                res = app.automation_action(dict(action="execute", token=plan["token"]), role, role)
+                self.assertEqual(res["steps"][-1]["status"], expected)
+
+    def test_invalid_condition_or_duplicate_write_rejected(self):
+        graph = app.linear_graph(["probe","backup"], app.DEMO_TASKS)
+        graph["edges"][0]["when"] = "missing"
+        with self.assertRaises(ValueError):
+            app.validate_graph(graph, app.DEMO_TASKS)
+        with self.assertRaises(ValueError):
+            app.validate_graph(app.linear_graph(["backup", "backup"], app.DEMO_TASKS), app.DEMO_TASKS)
+
+    def test_short_schedule_stops_after_two_rounds(self):
+        role = app.DEMO_ROLE
+        args = dict(action="schedule", delay=0, interval=5, health=True)
+        with patch.object(app, "scheduled_job", None), patch.object(app.threading, "Timer") as timer, \
+                patch.object(app, "workflow_result", return_value={"workflow":{"id":"one"}}) as run:
+            for bad in [0, 11, 101, True, "two"]:
+                with self.assertRaises(ValueError):
+                    app.schedule_action(dict(args,limit=bad), role, role, app.DEMO_TASKS)
+            app.schedule_action(dict(args, limit=2), role, role, app.DEMO_TASKS)
+            job = app.scheduled_job
+            app.fire_schedule(job)
+            self.assertEqual(job["view"]["status"], "pending")
+            app.fire_schedule(job)
+            app.fire_schedule(job)
+            self.assertEqual(job["view"]["status"], "finished")
+            self.assertEqual(job["view"]["attempts"], 2)
+            self.assertEqual(timer.call_count, 2)
+            self.assertEqual(run.call_count, 2)
+
     def test_shared_catalog(self):
         self.assertTrue(wc.READERS.keys() <= agent.TOOLS.keys() & app.DEMO_TASKS.keys())
         self.assertFalse(set(app.DEMO_TASKS) & {"restart", "deploy", "repair", "rotate", "sync"})
