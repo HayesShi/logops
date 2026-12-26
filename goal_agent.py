@@ -162,6 +162,118 @@ def decision(reply):
     return tool, args, why[:100]
 
 
+# Unspecified demonstrations default to an evidence-based, read-only review.
+# A narrow request never inherits write privileges or the rest of the review.
+OVERVIEW = {"live", "probe", "database", "alerts", "query", "backups"}
+
+
+def review_scope(text):
+    text = text.split("\n口径说明", 1)[0]
+    if re.search(r"不要执行|先别|不执行|先不要|不要做|别动|暂停|取消|仅规划|只.{0,3}计划|只想了解|别运行|先不|别.{0,6}(查|看)|不查|跳过|不含|排除|^(如何|怎么|为什么|什么是)", text):
+        return set()
+    if re.search(r"备份(?!记录|清单|是否|情况|有没有|列表|在哪)|重启|部署|关机|停掉|删除|清空|清理|恢复|还原|新建|重建|生成报|更新报|备个份|做.{0,2}备份|存一份|留一份|归档|入库操作", text):
+        return set()
+    broad = (re.search(r"运维|自动化|工作流|系统|巡检|体检|流程|演练", text)
+             and re.search(r"完整|全过程|全流程|从头到尾|整个|整套|一套|全套|一遍|全方位|全身|全面|全自动|都查|都看|整体|演示|展示|演练|过一遍", text))
+    if broad and not re.search(r"仅|只(?!读)|单独|如果|才查|的话|不用查|不要查|不要看|不用看|别看|不需要看|不需要查", text):
+        return OVERVIEW.copy()
+    selected = set()
+    for tool, pattern in {
+        "probe": r"网站|网页|报表.*(?:打开|能用|正常)|打不开|点不开|页面.*打开",
+        "live": r"资源|主机|容器|磁盘|内存|CPU|负载|机器|卡顿",
+        "database": r"数据库|库里|指标表|入库.{0,6}(行|条)",
+        "alerts": r"告警|报警",
+        "backups": r"(?:有无|有没|查看|核对|上次|最近).{0,6}备份|备份记录",
+        "query": r"错误最多|报错最多|哪个页面.{0,8}(错|问题)|查查报错|5xx",
+    }.items():
+        if re.search(pattern, text, re.I):
+            selected.add(tool)
+    if re.search(r"如果|要是|才查|的话|就查|就看|否则|要不然|对比|比较|昨天|今天|近.{1,4}分钟|上午|下午|小时内", text):
+        return set()
+    if not selected and re.search(r"体检|巡检|检查服务|哪里出了问题|系统.{0,6}(?:正常|问题)|运维.{0,5}(流程|展示)", text):
+        selected.update(["live", "probe", "database", "alerts"])
+    return selected
+
+
+class ReviewStopped(Exception):
+    pass
+
+
+def review(goal, scope):
+    """Run the requested observations, following evidence from this run only."""
+    notes = []
+    failures = []
+
+    def read(tool, why, **args):
+        if goal.stop.is_set():
+            raise ReviewStopped
+        for step in goal.app.steps:
+            if step["action"] == tool and step.get("args") == args and step["status"] == "ok":
+                return step["evidence"]
+        if len(goal.seen) >= MAX_STEPS:
+            failures.append(TOOLS[tool] + "未完成")
+            return None
+        try:
+            return goal.run_step(tool, args, why)
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            msg = TOOLS[tool] + "未能取得数据"
+            failures.append(msg)
+            if goal.app.steps and goal.app.steps[-1]["status"] == "running":
+                goal.app.step_update(len(goal.app.steps)-1, "error", msg, ended=int(time.time()))
+            return None
+
+    web_failed = False
+    if "probe" in scope:
+        page = read("probe", "从服务器实测报表能否打开", page="report")
+        if page:
+            web_failed = page["http"] != 200
+            notes.append(f"报表本机访问 HTTP {page['http']}" if page["http"] else "报表没有响应")
+            if web_failed:
+                health = read("probe", "报表打不开，检查网页服务本身是否响应", page="health")
+                if health:
+                    notes.append("服务仍有响应，优先检查报表文件" if health["http"] == 200 else "健康检查也未通过")
+    if "live" in scope:
+        host = read("live", "检查容器状态和主机资源")
+        if host:
+            notes.append(f"磁盘 {host['disk']}%，内存 {host['memory']}%")
+            for name, status in host["services"].items():
+                if status not in ("healthy", "running"):
+                    notes.append(f"{name} 状态为 {status}")
+    if "database" in scope:
+        db = read("database", "只读查询指标表，核实实际存储行数")
+        if db:
+            notes.append(f"数据库指标表 {db['total_rows']:,} 行")
+    if "alerts" in scope:
+        alarms = read("alerts", "检查近期是否还有未恢复的告警")
+        if alarms:
+            active = [a["k"] for a in alarms["recent"] if not a.get("end")]
+            notes.append("待排查告警有 " + "、".join(active) if active else "近期记录中没有未恢复的告警")
+    if "backups" in scope:
+        copies = read("backups", "核对已有备份和恢复验证记录，不修改原库")
+        if copies:
+            recent = copies["recent"]
+            notes.append(("最新备份已通过恢复验证" if recent[0]["result"] == "PASS" else "最新备份尚未验证")
+                         if recent else "没有找到备份，建议补做备份")
+    if "query" in scope:
+        result = read("query", "从离线日志找出服务器报错最多的页面", group=["path"], sort="5xx", top=1)
+        if result:
+            rows = result["rows"]
+            if rows and rows[0]["5xx"]:
+                row = rows[0]
+                note = f"离线日志中 {row['path']} 的 5xx 最多，共 {row['5xx']} 次"
+                if row["path"] != "[隐藏路径]" and len(goal.seen) < MAX_STEPS:
+                    detail = read("query", "按刚查到的页面定位报错高峰", group=["hour"], path=row["path"], sort="5xx", top=1)
+                    if detail and detail["rows"]:
+                        peak = detail["rows"][0]
+                        note += f"，集中在 {peak['hour']} 点这一小时（{peak['5xx']} 次）"
+                notes.append(note)
+            else:
+                notes.append("离线日志没有 5xx 记录" if rows else "没有可分析的日志")
+    if web_failed:
+        notes.insert(0, "当前报表访问异常")
+    return ("error" if failures else "ok"), "。".join(failures + notes) + "。"
+
+
 class Goal:
     def __init__(self, app, job, grants):
         self.app, self.job, self.grants = app, job, grants
@@ -220,10 +332,19 @@ class Goal:
         return data
 
     def solve(self):
+        scope = review_scope(self.job["goal"])
+        if self.job.get("offline"):
+            return review(self, scope)
         allowed = sorted(self.grants - {"missing"})
         policy = "本轮额外授权 " + compact(allowed) + "。未授权的 report/backup/restore 禁止执行。"
         if "missing" in self.grants:
             policy += "只有无备份时才允许新建。"
+        overview = scope == OVERVIEW and not allowed and not hasattr(self, "context")
+        policy += ("用户说展示、跑一遍、看看整套流程时，已经给出了可执行目标。"
+                   "按用户的范围主动选择工具，无须让用户选模板或指定步骤。默认只读，禁止为了演示制造故障。")
+        if overview:
+            policy += ("本次为综合运维演示。实测网页、检查主机、查数据库、告警、备份记录和离线报错，"
+                       "按本轮结果决定顺序和是否细查。区别离线日志和当前故障，最后给出结论和下一步建议。")
         messages = [{"role": "system", "content": SYSTEM + policy},
                     {"role": "user", "content": self.job["goal"]}]
         if hasattr(self, "context"):
@@ -239,6 +360,17 @@ class Goal:
                 return "interrupted", "已停止，没有再启动下一步。"
             try:
                 tool, args, why = decision(reply)
+                if overview and tool in ("answer", "ask"):
+                    done = {s["action"] for s in self.app.steps if s["status"] == "ok"}
+                    missing = scope - done
+                    if missing or tool == "ask":
+                        if corrections == 0 and len(self.seen) < MAX_STEPS:
+                            corrections += 1
+                            messages.append({"role":"user", "content":"直接按综合演示完成剩余核查，"
+                                             "不用追问。待核查 " + compact(sorted(missing))})
+                            continue
+                        self.job["source"] = "DeepSeek + 本机核查"
+                        return review(self, scope)
                 if tool == "ask":
                     return "blocked", why
                 if tool == "answer":
@@ -266,6 +398,8 @@ class Goal:
         status, answer = "error", "本步未完成，请检查服务和模型连接。"
         try:
             status, answer = self.solve()
+        except ReviewStopped:
+            status, answer = "interrupted", "已停止，保留已完成的检查。"
         except HTTPError as e:
             answer = f"DeepSeek 返回 HTTP {e.code}，已停止。请检查连接和额度。"
         except RuntimeError as e:
@@ -278,7 +412,7 @@ class Goal:
                     if app.steps and app.steps[-1]["status"] == "running":
                         app.steps[-1].update(status="error", detail=answer, ended=int(time.time()))
                     self.job.update(status=status, answer=answer, steps=copy.deepcopy(app.steps), ended=int(time.time()))
-                    app.audit("AI 自主执行", status)
+                    app.audit(self.job["source"], status)
             finally:
                 app.active_goal = None
                 app.lock.release()
@@ -286,12 +420,12 @@ class Goal:
 
 def validate_request(app, payload):
     goal, scopes = payload.get("q"), payload.get("allow", [])
-    if not app.key:
-        raise ValueError("需要先连接 DeepSeek，未启动任务。")
     if not isinstance(goal, str) or not 0 < len(goal.strip()) <= 360 or KEY_PATTERN.search(goal):
         raise ValueError("请输入 1 到 360 字的目标，不要输入密钥。")
     if not isinstance(scopes, list) or not all(s in ("report", "backup", "restore", "missing") for s in scopes):
         raise ValueError("授权范围无效")
+    if not app.key and (scopes or payload.get("follow") or not review_scope(goal)):
+        raise ValueError("这个目标需要连接 DeepSeek，或在手动编排中选择操作。")
 
 
 def start(app, payload, role, user, scheduled_at=None):
@@ -315,8 +449,10 @@ def start(app, payload, role, user, scheduled_at=None):
     try:
         job = dict(id=secrets.token_hex(8), adaptive=True, source="DeepSeek · 自主执行", role=role,
                    goal=goal.strip(), started=int(time.time()), ended=None, status="running", steps=[])
+        if not app.key:
+            job.update(source="本机自动检查", offline=True)
         if scheduled_at is not None:
-            job.update(source="定时启动 · DeepSeek", scheduled_at=scheduled_at)
+            job.update(source="定时启动 · " + ("DeepSeek" if app.key else "本机自动检查"), scheduled_at=scheduled_at)
         with app.guard:
             app.steps.clear()
             app.active_workflow = job

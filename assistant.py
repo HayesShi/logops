@@ -385,7 +385,7 @@ def automation_view(role):
                          else all(s.get("action") in catalog for s in w["steps"]))]
         return {
             "role": role, "ai": bool(key) and role in ("管理员", DEMO_ROLE),
-            "scheduler": True, "repeat_supported": True, "server_time": time.time(),
+            "scheduler": True, "auto_review": True, "repeat_supported": True, "server_time": time.time(),
             "schedule": (copy.deepcopy(scheduled_job["view"]) if scheduled_job
                          and scheduled_job["role"] == role else None),
             "runtime": runtime,
@@ -559,7 +559,13 @@ def automation_action(payload, role, user):
         audit("拒绝自动化操作", "权限不足")
         return {"error": "权限不足"}
     action = payload.get("action")
-    if action == "goal":
+    if action == "auto" and not key:
+        goal = payload.get("q")
+        if not isinstance(goal, str) or not 0 < len(goal.strip()) <= 360 or KEY_PATTERN.search(goal):
+            raise ValueError("请输入 1 到 360 字的目标，不要输入密钥。")
+        if payload.get("allow") or not goal_agent.review_scope(goal):
+            return {"preview": True}
+    if action in ("goal", "auto"):
         return goal_agent.start(sys.modules[__name__], payload, role, user)
     if action == "stop-goal":
         with guard:

@@ -218,6 +218,10 @@
 .station .nodeDrawer .automationInspectorHeader,.station .historyDrawer .automationHistoryHeader h3{display:none}
 .station .simpleGoals .automationRuntime,.station .simpleGoals .automationSample{display:none}
 .station .simpleGoals .automationGraph{padding:4px}
+.station .simpleGoals .automationFlow:has(.automationNode:nth-of-type(5)){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(142px,100%),1fr));gap:8px}
+.station .simpleGoals .automationFlow:has(.automationNode:nth-of-type(5)) .automationNode{min-width:0;max-width:none;width:100%}
+.station .simpleGoals .automationFlow:has(.automationNode:nth-of-type(5)) .automationEdge{display:none}
+.station .simpleGoals .automationReview p{line-height:1.75;overflow-wrap:anywhere}
 .station .simpleGoals .automationForm textarea{min-height:76px;font-size:15px;padding:13px 14px}
 .station .simpleGoals .automationComposer .automationPrimary{padding:12px 26px;font-size:15px;border-radius:5px}
 .station .simpleGoals .automationForm{margin-bottom:0}

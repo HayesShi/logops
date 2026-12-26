@@ -5,6 +5,7 @@ import ipaddress
 import os
 import re
 import secrets
+import select
 import signal
 import socketserver
 import sys
@@ -203,6 +204,30 @@ def check_nginx(port):
         conn.close()
 
 
+def wait_for_session(until):
+    """Let the paired presenter connect from the terminal without restarting."""
+    while not app.key:
+        remaining = until - time.monotonic()
+        if remaining <= 0:
+            return
+        print("可选：在此输入 ai 并回车，看到隐藏输入提示后再粘贴密钥。", flush=True)
+        ready, _, _ = select.select([sys.stdin], [], [], remaining)
+        if not ready:
+            return
+        line = sys.stdin.readline()
+        if not line:
+            return
+        if line.strip().lower() == "ai":
+            if not app.lock.acquire(False):
+                print("请等本轮结束后再连接。")
+                continue
+            try:
+                connect_ai()
+            finally:
+                app.lock.release()
+    time.sleep(max(0, until - time.monotonic()))
+
+
 def main():
     if not sys.stdin.isatty():
         sys.exit("请在 Linux 交互终端运行 ./demo.sh。")
@@ -234,7 +259,13 @@ def main():
                 state = "DeepSeek 已连接" if app.key else "离线模式，AI 自动执行不可用"
                 print(f"浏览器已配对 · {state} · 45 分钟。保持窗口打开，按 Ctrl+C 结束。", flush=True)
                 threading.Thread(target=app.sampler, daemon=True, name="station-sampler").start()
-                time.sleep(SESSION_SECONDS)
+                # Maintain the original expiry even while waiting for hidden input.
+                signal.signal(signal.SIGALRM, stop)
+                signal.alarm(SESSION_SECONDS)
+                try:
+                    wait_for_session(server.pairing.until)
+                finally:
+                    signal.alarm(0)
             finally:
                 ACTIVE.unlink(missing_ok=True)
                 server.shutdown()
@@ -242,9 +273,11 @@ def main():
                 print("课堂入口已关闭，根地址返回静态报表。")
 
 
+def stop(signum, frame):
+    raise KeyboardInterrupt()
+
+
 if __name__ == "__main__":
-    def stop(signum, frame):
-        raise KeyboardInterrupt()
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGHUP, stop)

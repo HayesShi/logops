@@ -174,7 +174,7 @@ const publishedReport=!local&&/^https?:$/.test(location.protocol)&&location.path
 if(local&&!classroom){
   settings.insertAdjacentHTML('beforeend','<form><label for="privateKey">API Key</label><input type="password" id="privateKey" placeholder="sk-…" autocomplete="off" spellcheck="false" required maxlength="183"><p role="status"></p><div><button type="button" class="unlink">断开连接</button><button type="submit">验证并连接</button></div></form>');
 }else if(classroom){
-  settings.insertAdjacentHTML('beforeend','<p role="status"></p><p>要连接或更换 DeepSeek，请在 Linux 终端启动 <code>./demo.sh</code> 时按提示输入密钥。直接回车可使用本机规划。</p>');
+  settings.insertAdjacentHTML('beforeend','<p role="status"></p><p>已配对且处于本机模式时，在演示终端输入 <code>ai</code> 并回车，看到隐藏输入提示后再粘贴密钥。连接后可继续使用当前网页。</p>');
 }else if(publishedReport){
   settings.querySelector('strong').textContent='进入演示';
   settings.insertAdjacentHTML('beforeend','<p>当前是静态报表。在 Linux 项目目录运行 <code>./demo.sh</code>，按提示选择是否连接 DeepSeek。启动后，打开本站首页完成配对。</p><button type="button" class="enterDemo">打开演示首页</button><p role="status"></p>');

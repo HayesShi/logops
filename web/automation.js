@@ -280,7 +280,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
   }
   const composer=add(form,'div','automationComposer');
   const question=add(composer,'textarea');
-  const placeholder='想让系统做什么？例如，10 秒后检查网页，打不开就帮我查原因。';
+  const placeholder='想让系统做什么？比如，帮我看看哪里出了问题，顺便查查报错最多的页面。';
   question.placeholder=placeholder;
   question.maxLength=360; question.rows=2;question.disabled=true;
   question.value=initialRequest;
@@ -500,11 +500,11 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     if(!active&&job.status==='blocked'&&!job.steps.length)manualPanel.open=false;
     const audit=goalAudit(job);
     summaryHead.textContent=originalGoal(job.goal);
-    sourceProof.hidden=!audit.note;
+    sourceProof.hidden=job.offline||!audit.note;
     sourceProof.textContent=audit.note||'';
     sourceProof.classList.toggle('missing',Boolean(audit.missing));
     summaryText.textContent=audit.missing?'可点「接着问」要求查询数据库实际行数，其他结果见下方节点。':
-      job.answer||(active?'DeepSeek 正在根据实际结果决定下一步…':'上次运行中断，请核对已完成的步骤。');
+      job.answer||(active?(job.offline?'正在检查，结果会显示在这里…':'DeepSeek 正在根据实际结果决定下一步…'):'上次运行中断，请核对已完成的步骤。');
     again.hidden=active||!snapshot.ai||!canPlan();
     download.hidden=active;stop.hidden=!active||job.role!==snapshot.role;
     if(stop.dataset.id!==job.id){
@@ -663,11 +663,15 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
       taskNotice.textContent='请补充到点要做的事，或点击「定时演示」。';return;
     }
     const parent=revising?preview.token:undefined;
-    const automatic=(snapshot.ai||repeatHealth&&timingMode.value==='repeat')&&!revising&&event.submitter!==previewButton;
+    const automatic=(snapshot.ai||snapshot.auto_review||repeatHealth&&timingMode.value==='repeat')&&!revising&&event.submitter!==previewButton;
     if(follow&&!automatic)return;
     if(automatic && (autoButton.hidden||autoButton.disabled||parent))return;
     if(automatic&&!snapshot.ai&&delay&&repeatHealth){
       await reserve({health:true},delay,request);
+      return;
+    }
+    if(automatic&&delay&&!snapshot.ai&&!suggested&&!taskScopes(request).length){
+      await reserve({q:request,allow:[]},delay,request);
       return;
     }
     if(delay&&snapshot.ai&&!parent){
@@ -682,22 +686,24 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
       await reserve({action:'goal',q:goalWithSources(request),allow,follow},delay,request);
       return;
     }
-    if(automatic){
+    if(automatic&&!delay){
       busy=true;
       const allow=taskScopes(request);
       taskNotice.textContent='正在提交目标…';
       updateControls();
       try{
-        const result=await api('automation',{action:'goal',q:goalWithSources(request),allow,follow});
-        if(!result.id)throw Error(result.error||'任务未启动');
-        hiddenRun=snapshot.workflows[0]?.id===result.id?null:snapshot.workflows[0]?.id;
-        selectedRun=null;selectedStep={lane:'workflow',index:0};
-        preview=null;draft.hidden=true;requests=[];needsReview=false;
-        question.value='';taskNotice.textContent='';resetScope();clearFollow();readTiming();
-        await refresh();
-      }catch(error){taskNotice.textContent=error.message}
+        const result=await api('automation',{action:snapshot.ai?'goal':'auto',q:snapshot.ai?goalWithSources(request):request,allow,follow});
+        if(!result.preview){
+          if(!result.id)throw Error(result.error||'任务未启动');
+          hiddenRun=snapshot.workflows[0]?.id===result.id?null:snapshot.workflows[0]?.id;
+          selectedRun=null;selectedStep={lane:'workflow',index:0};
+          preview=null;draft.hidden=true;requests=[];needsReview=false;
+          question.value='';taskNotice.textContent='';resetScope();clearFollow();readTiming();
+          await refresh();
+          return;
+        }
+      }catch(error){taskNotice.textContent=error.message;return}
       finally{busy=false;updateControls()}
-      return;
     }
     summaryBox.hidden=true;
     // A failed or ambiguous replacement must never re-enable the previous execution token.
@@ -966,18 +972,18 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     if(preview)manualPanel.open=true;
     composer.hidden=waiting();
     manualPanel.hidden=waiting();
-    graphHeader.hidden=snapshot.ai&&!selectedRun;
+    graphHeader.hidden=!selectedRun;
     const flow=graphData().workflow;
     const hasSteps=Boolean(preview?.steps?.length||flow?.steps?.length);
     more.hidden=!hasSteps;
     taskTimeline.hidden=!hasSteps;
     workflowHead.hidden=!preview&&!flow;
-    if(snapshot.ai&&!preview&&!selectedRun&&question.value.trim()){
+    if(!preview&&!selectedRun&&question.value.trim()){
       summaryBox.hidden=true;workflowHead.hidden=true;taskTimeline.hidden=true;more.hidden=true;
     }
     if(!snapshot.ai&&suggested&&timed)timedTask.hidden=false;
     if(suggested&&timed)timedTask.textContent=snapshot.ai?'演示任务 · '+timedGoal:'离线演示 · 到点后执行项目巡检。';
-    autoButton.textContent='开始';
+    autoButton.textContent=busy?'处理中…':'开始';
     if(!manualPanel.open)timedTask.hidden=true;
     launchButton.textContent=timed?'确认定时':'执行计划';
     if(!timed)launchButton.insertAdjacentHTML('afterbegin',icon('Play'));
@@ -995,12 +1001,11 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     presets.hidden=revising;
     previewButton.textContent=revising?'更新计划':timed&&snapshot.ai?'查看安排':'生成计划';
     autoButton.hidden=revising||readonly;
-    if(!snapshot.ai&&!(repeatHealth&&timingMode.value==='repeat')&&hasText)autoButton.textContent='生成计划';
     permissions.hidden=!snapshot.ai||autoButton.hidden||suggested&&timed;
     scopes.missing.parentElement.hidden=!scopes.backup.checked;
     for(const input of Object.values(scopes))input.disabled=working;
     for(const b of presets.children)b.hidden=!snapshot.ai&&b.dataset.online==='true';
-    previewButton.hidden=Boolean(follow||!snapshot.ai)&&!autoButton.hidden;
+    previewButton.hidden=Boolean(follow)&&!autoButton.hidden;
     previewButton.className=autoButton.hidden?'automationPrimary':'automationOutline';
     toggle.hidden=!admin;
     toggle.disabled=!admin||working;
@@ -1030,8 +1035,8 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
       const firstLoad=!snapshot;
       snapshot=value;
       syncSchedule(value);
-      if(firstLoad&&(initialRequest||value.ai)&&!value.schedule?.run)hiddenRun=value.workflows[0]?.id;
-      provider.textContent=value.ai?'DeepSeek 已连接':'规则规划 · AI 未连接';
+      if(firstLoad&&!value.schedule?.run&&value.workflows[0]?.status!=='running')hiddenRun=value.workflows[0]?.id;
+      provider.textContent=value.ai?'DeepSeek 已连接':'本机模式';
       connectAI.hidden=value.ai||!canPlan();
       sampled.textContent=value.runtime?.sampled?'采样 '+new Date(value.runtime.sampled*1000).toLocaleTimeString('zh-CN',{hour12:false}):'等待采样';
       for(const [node,status] of [[webStatus,value.runtime?.web],[dbStatus,value.runtime?.db]]){

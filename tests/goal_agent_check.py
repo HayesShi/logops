@@ -153,6 +153,59 @@ class GoalTests(unittest.TestCase):
             self.assertIn("id", result)
             return self.wait()
 
+    def review_run(self, text, online=False, http=200):
+        host = dict(services={"web":"healthy", "db":"healthy"}, memory=31, disk=12)
+        with patch.object(app, "key", "mock" if online else ""), \
+                patch.object(app, "monitor", return_value=host), \
+                patch.object(app, "database_query", return_value={"total_rows":17}), \
+                patch.object(app.goal_agent, "probe", return_value={"http":http}), \
+                patch.object(app, "execute", side_effect=AssertionError("read-only")), \
+                patch.object(app, "chat", return_value={"content":'{"ask":"选择操作？"}'}) as model:
+            result = app.automation_action(dict(action="auto", q=text), ROLE, ROLE)
+            self.assertIn("id", result)
+            job = self.wait()
+            self.assertEqual(model.called, online)
+            return job
+
+    def test_overview_from_plain_language(self):
+        for text in ("展示一套完整的自动化运维全过程", "快上台了，整套系统帮我从头到尾过一遍", "带我看看整个运维流程"):
+            job = self.review_run(text)
+            self.assertEqual(job["status"], "ok")
+            self.assertEqual({s["action"] for s in job["steps"]}, app.goal_agent.OVERVIEW)
+            self.assertEqual(job["steps"][-1]["args"]["path"], "/b")
+            self.assertIn("10 点", job["answer"])
+            self.assertIn("17 行", job["answer"])
+        self.assertFalse(app.goal_agent.review_scope("先别执行，展示完整运维流程"))
+        self.assertFalse(app.goal_agent.review_scope("展示一套完整的自动化运维全过程，只生成计划"))
+
+    def test_overview_reacts_to_findings(self):
+        (app.ROOT/"data/logs/access.log").write_text("")
+        job = self.review_run("完整演示运维", http=503)
+        self.assertEqual([s["args"]["page"] for s in job["steps"] if s["action"]=="probe"], ["report","health"])
+        self.assertIn("访问异常", job["answer"])
+        self.assertEqual(sum(s["action"]=="query" for s in job["steps"]), 1)
+        job = self.review_run("只看数据库有几行")
+        self.assertEqual([s["action"] for s in job["steps"]], ["database"])
+
+    def test_overview_when_model_asks_again(self):
+        job = self.review_run("演示自动化运维全流程", online=True)
+        self.assertIn("本机核查", job["source"])
+        self.assertEqual(job["status"], "ok")
+        self.assertIn("17 行", job["answer"])
+
+    def test_pairing_stays_open_while_connecting(self):
+        def connect():
+            app.key = "mock"
+        with patch.object(app, "key", ""), patch.object(classroom, "connect_ai", side_effect=connect), \
+                patch.object(classroom.select, "select", return_value=([1], [], [])), \
+                patch.object(sys, "stdin") as term, patch.object(classroom.time, "sleep") as wait, \
+                patch.object(classroom.time, "monotonic", return_value=100):
+            term.readline.return_value = "ai\n"
+            classroom.wait_for_session(110)
+            self.assertEqual(app.key, "mock")
+            wait.assert_called_once_with(10)
+            self.assertFalse(app.lock.locked())
+
     def test_drill_down(self):
         def second(messages):
             data = json.loads(messages[-1]["content"].split("）", 1)[1])
