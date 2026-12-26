@@ -57,3 +57,48 @@
 .station .dbDay time{font:11px Consolas,monospace}
 @media(max-width:960px){.station .dbMetrics{grid-template-columns:repeat(3,minmax(0,1fr))}.station .dbMetrics strong{font-size:18px}.station .dbLayout{grid-template-columns:185px minmax(0,1fr)}}
 @media(max-width:650px){.station .dbLayout{grid-template-columns:minmax(0,1fr)}.station .dbExplorer{border-right:0;border-bottom:1px solid var(--db-line)}.station .dbBreakdown{grid-template-columns:repeat(2,minmax(0,1fr))}.station .dbMetrics{grid-template-columns:repeat(2,minmax(0,1fr))}.station .dbMetrics>div{padding:10px}.station .dbHeader h2{font-size:19px}}
+/* Index comparison uses the same database view and keeps both scales independent. */
+.station .dbLayout.ixOpen{grid-template-columns:minmax(0,1fr)}
+.station .ixOpen .dbExplorer{display:none}
+.station .ixOpen .dbContent{padding:clamp(14px,2vw,28px)}
+.station .ixLab{max-width:1050px;margin:0 auto;line-height:1.6}
+.station .ixFields,.station .ixHeadline,.station .ixRoute,.station .ixRoute>div{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.station .ixFields{align-items:end}
+.station .ixFields label{display:grid;gap:4px;color:#4e6078;font-weight:600;font-size:12px}
+.station .ixFields :is(input,select,button){height:38px;font:500 14px "Microsoft YaHei UI",sans-serif;padding:6px 13px}
+.station .ixFields input{width:106px;cursor:text}
+.station .ixFields .ixRun{background:#225fbb;border-color:#225fbb;color:#fff;font-weight:600;min-width:108px}
+.station .ixFields .ixRun:hover{background:#174b97}
+.station .ixFields .ixFlip{color:#245da5;border-color:transparent;background:#eff5ff}
+.station .ixFields button:disabled{cursor:wait;opacity:.65}
+.station .ixStatus{color:#4b6179;margin:15px 0 17px;font-size:13px}
+.station .ixResult:not(:empty){border-top:1px solid var(--db-line);padding-top:18px}
+.station .ixHeadline{justify-content:space-between;gap:5px;margin-bottom:17px}
+.station .ixHeadline h3{margin:0;font-weight:660;font-size:clamp(17px,2vw,22px)}
+.station .ixHeadline strong{font-size:16px;color:#244f8d}
+.station .ixCharts{display:grid;gap:16px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.station .ixChart{margin:0;padding:15px 18px 20px;border-radius:10px;background:#f5f8fc}
+.station .ixChart figcaption{font-weight:650;font-size:14px}
+.station .ixRow{display:grid;align-items:center;grid-template-columns:2.5em minmax(10px,1fr) 6em;gap:7px;margin-top:13px}
+.station .ixRow b{text-align:right;font:600 13px Consolas,monospace;white-space:nowrap}
+.station .ixTrack,.station .ixTrack i{display:block;height:12px;border-radius:4px;background:#e5ebf4}
+.station .ixTrack i{background:#879cba}
+.station .ixRow:last-child i{background:#2366c2}
+@media(prefers-reduced-motion:no-preference){
+  .station .ixTrack i{transform-origin:left;animation:ixMeasure .38s ease-out}
+  @keyframes ixMeasure{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+}
+.station .ixRoute{margin:16px 0;gap:7px 26px}
+.station .ixRoute>div{gap:8px}
+.station .ixRoute code,.station .ixRoute span,.station .ixCost{color:#52677e;font-size:12px}
+.station .ixExplain,.station .ixCost{margin:4px 0}
+.station .ixProof{border-top:1px solid #e1e7ef;margin-top:17px;padding-top:13px}
+.station .ixProof summary{color:#285a99;cursor:pointer;font-weight:600}
+.station .ixProof pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:300px;overflow:auto;background:#182942;color:#e7f1ff;border-radius:7px;padding:14px;font:13px/1.6 Consolas,monospace}
+@media(max-width:760px){
+  .station .ixCharts{grid-template-columns:minmax(0,1fr)}
+  .station .dbTabs{padding:0 4px;overflow:auto}
+  .station .dbTab{padding:0 8px;white-space:nowrap}
+  .station .ixFields{gap:8px}
+  .station .ixChart{padding:12px}
+}

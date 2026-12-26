@@ -257,7 +257,7 @@ function go(next,initialRequest=''){
  if(tab==='故障回放'||liveMode())initChart();
  else if(tab==='历史对比')compare();
  else if(tab==='自动化运维')automationPanel=window.mountAutomation(work,api,fail,initialRequest);
- else if(tab==='数据库')automationPanel=window.mountDatabaseExplorer(work,api,fail);
+ else if(tab==='数据库')automationPanel=window.mountDatabaseExplorer(work,api,fail,initialRequest);
  else admin();
 }
 async function selectStation(name,initialRequest=''){

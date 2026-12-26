@@ -593,11 +593,36 @@ def schedule_action(payload, role, user, catalog):
         return {"ok": True, "schedule": copy.deepcopy(job["view"]), "server_time": time.time()}
 
 
+def index_experiment(payload):
+    """Compare plans on a private, bounded copy of the log, never public.metrics."""
+    code, hour = payload.get("code"), payload.get("hour")
+    if (set(payload) != {"action", "code", "hour"} or type(code) is not int or
+            not 100 <= code <= 599 or
+            hour is not None and (type(hour) is not int or not 0 <= hour <= 23)):
+        raise ValueError("请指定 100 到 599 的状态码，以及时段或全天。")
+    if not lock.acquire(False):
+        return {"error": "另一个任务正在运行，请稍后再测。"}
+    try:
+        result = run(["./index.sh", str(code), "all" if hour is None else str(hour), "--json"], 30)
+        if result.returncode:
+            return {"error": "实验未完成，请检查数据库、日志格式和文件大小（上限 128 MiB）。"}
+        data = json.loads(result.stdout)
+        if data.get("same_rows") is not True:
+            return {"error": "两组返回结果未通过核对，请检查日志。"}
+        return data
+    except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
+        return {"error": "未取得完整的执行计划，请检查数据库后重试。"}
+    finally:
+        lock.release()
+
+
 def automation_action(payload, role, user):
     if role not in ("管理员", DEMO_ROLE):
         audit("拒绝自动化操作", "权限不足")
         return {"error": "权限不足"}
     action = payload.get("action")
+    if action == "index-test":
+        return index_experiment(payload)
     if action == "auto" and not key:
         goal = payload.get("q")
         if not isinstance(goal, str) or not 0 < len(goal.strip()) <= 360 or KEY_PATTERN.search(goal):
@@ -775,7 +800,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send({"error": "数据库浏览仅限管理员与运维员"})
             try:
                 if name == "database":
-                    return self.send({**read_overview(database_query), "backups": backup_inventory(ROOT)})
+                    return self.send({**read_overview(database_query), "backups": backup_inventory(ROOT),
+                                      "index_experiment": role in ("管理员", DEMO_ROLE)})
                 params = parse_qs(parts.query, keep_blank_values=True)
                 return self.send(read_rows(database_query, params.get("day", [""])[0],
                                            params.get("metric", [""])[0],

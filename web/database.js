@@ -1,10 +1,10 @@
 // Read-only PostgreSQL object explorer and paginated metrics grid.
-window.mountDatabaseExplorer = (parent, api, notify) => {
+window.mountDatabaseExplorer = (parent, api, notify,initial='') => {
   const view=el('div','dbWorkspace');parent.append(view);
   const add=(p,tag,cls='',text='')=>{const n=el(tag,cls,text);p.append(n);return n};
   const fmtCount=n=>Number.isFinite(Number(n))?Number(n).toLocaleString('zh-CN'):'—';
   const byteSize=n=>!Number.isFinite(Number(n))?'—':n>=1048576?(n/1048576).toFixed(2)+' MiB':(n/1024).toFixed(1)+' KiB';
-  let overview=null, page=1, active='data', disposed=false, requestId=0;
+  let overview=null, page=1, active=initial==='index'?'index':'data', disposed=false, requestId=0;
   let day='',metric='',loading=false;
   const header=add(view,'div','dbHeader');
   const title=add(header,'div');
@@ -38,9 +38,10 @@ window.mountDatabaseExplorer = (parent, api, notify) => {
   const main=add(layout,'section','dbMain');
   const tabBar=add(main,'div','dbTabs');
   const tabs={};
-  for(const [mode,label] of [['data','数据'],['schema','表结构'],['backup','备份记录']]){
+  for(const [mode,label] of [['data','数据'],['schema','表结构'],['backup','备份记录'],['index','索引实测']]){
     tabs[mode]=btn(label,()=>show(mode),'dbTab');tabBar.append(tabs[mode]);
   }
+  tabs.index.hidden=true;
   const content=add(main,'div','dbContent');
   const filter=add(content,'div','dbFilters');
   const daySelect=add(filter,'select');daySelect.setAttribute('aria-label','发布日期');
@@ -55,6 +56,104 @@ window.mountDatabaseExplorer = (parent, api, notify) => {
   const pageText=add(paging,'span','', '—');
   paging.prepend(prev);paging.append(next);
   const note=add(content,'div','dbNote');
+  const lab=add(content,'section','ixLab');
+  lab.hidden=true;
+  const keys=add(lab,'div','ixFields');
+  const statusField=add(keys,'label','','HTTP 状态码');
+  const code=add(statusField,'input');
+  Object.assign(code,{type:'number',min:'100',max:'599',value:'503',required:true});
+  const hourField=add(keys,'label','','日志时段');
+  const hour=add(hourField,'select');
+  hour.add(new Option('全天','all'));
+  const hh=n=>String(n).padStart(2,'0');
+  for(let i=0;i<24;i++)hour.add(new Option(hh(i)+':00 – '+hh(i)+':59',String(i)));
+  hour.value='12';
+  const runTest=btn('运行对比',measure,'ixRun');
+  const flip=btn('改查全天 200',()=>{
+    const wide=hour.value==='all'&&code.value==='200';
+    code.value=wide?'503':'200';hour.value=wide?'12':'all';
+    resetExperiment();measure();
+  },'ixFlip');
+  keys.append(runTest,flip);
+  const status=add(lab,'p','ixStatus');
+  status.setAttribute('role','status');
+  const result=add(lab,'div','ixResult');
+  const formatMs=n=>Number(n).toFixed(3)+' ms';
+  const scanName={'Seq Scan':'顺序扫描','Index Scan':'索引扫描','Index Only Scan':'仅索引扫描','Bitmap Heap Scan':'位图堆扫描'};
+  function resetExperiment(){
+    result.replaceChildren();
+    flip.textContent=hour.value==='all'&&code.value==='200'?'改查中午 503':'改查全天 200';
+    status.textContent='读取访问日志前 10 万行，在临时表上运行同一条查询。实验结束后自动清理。';
+  }
+  code.oninput=hour.onchange=resetExperiment;
+  resetExperiment();
+  async function measure(){
+    if(runTest.disabled||!code.reportValidity())return;
+    const query={action:'index-test',code:code.valueAsNumber,hour:hour.value==='all'?null:Number(hour.value)};
+    result.replaceChildren();
+    runTest.disabled=code.disabled=hour.disabled=flip.disabled=true;
+    runTest.textContent='测量中…';
+    status.textContent='正在导入临时表、建立索引并对比查询计划…';
+    try{
+      const data=await api('automation',query);
+      if(disposed)return;
+      if(!data.same_rows||data.runs?.length!==2)throw Error('未取得完整的实测结果。');
+      drawExperiment(data);
+    }catch(err){if(!disposed)status.textContent=err.message}
+    finally{
+      runTest.disabled=code.disabled=hour.disabled=flip.disabled=false;
+      runTest.textContent='运行对比';
+    }
+  }
+  function drawExperiment(data){
+    const [a,b]=data.runs;
+    const share=b.hits*100/data.total;
+    const indexed=b.scan.includes('Index')||b.scan==='Bitmap Heap Scan';
+    const countLabel=fmtCount(data.total);
+    const period=data.hh===null?'全天':hh(data.hh)+' 点';
+    status.textContent=period+' · HTTP '+data.code+' · '+countLabel+' 条有效日志中命中 '+fmtCount(b.hits)+' 条（'+share.toLocaleString('zh-CN',{maximumFractionDigits:3})+'%） · 两次命中的行号完全一致';
+    const intro=add(result,'div','ixHeadline');
+    const title=indexed?'用上了联合索引':b.scan==='Seq Scan'?'建了索引，仍走顺序扫描':'建索引后选择 '+b.scan;
+    add(intro,'h3','',title);
+    const saving=a.ms>0?(a.ms-b.ms)*100/a.ms:0;
+    const diff=(!a.ms||Math.abs(saving)<0.1)?'两组耗时接近':'查询耗时'+(saving>0?'减少 ':'增加 ')+Math.abs(saving).toFixed(1)+'%';
+    add(intro,'strong','',a.scan===b.scan?'扫描方式未变，耗时会波动':diff);
+    const bars=add(result,'div','ixCharts');
+    for(const [key,label,fmt] of [['ms','查询耗时 · 中位数',formatMs],['blocks','缓冲块访问',n=>fmtCount(n)+' 次']]){
+      const figure=add(bars,'figure','ixChart');
+      add(figure,'figcaption','',label);
+      const max=Math.max(a[key],b[key]);
+      for(const row of [a,b]){
+        const line=add(figure,'div','ixRow');
+        add(line,'span','',row.stage?'建后':'建前');
+        const track=add(line,'div','ixTrack');
+        const bar=add(track,'i');
+        bar.style.width=(max?100*row[key]/max:0)+'%';
+        add(line,'b','',fmt(row[key]));
+      }
+    }
+    const route=add(result,'div','ixRoute');
+    for(const row of [a,b]){
+      const text=add(route,'div');
+      add(text,'span','',row.stage?'建索引后':'建索引前');
+      add(text,'strong','',scanName[row.scan]||row.scan);
+      add(text,'code','',row.scan);
+    }
+    const explanation=b.scan==='Seq Scan'
+      ? '优化器估算直接读表的成本更低。命中范围越大，先查索引再回表就越不划算。'
+      :b.scan==='Bitmap Heap Scan'?'数据库先用索引标出匹配的位置，再按数据页读取命中的行。'
+      :'数据库按估算成本选择访问路径。可展开下方执行计划查看依据。';
+    add(result,'p','ixExplain',explanation);
+    add(result,'p','ixCost','建立索引另用 '+formatMs(data.build_ms)+'，占用 '+byteSize(data.index_bytes)+'。查询耗时不含导入和建索引。');
+    const details=add(result,'details','ixProof');
+    add(details,'summary','','查看 SQL、三次计时与原始执行计划');
+    add(details,'pre','',data.query+';\nCREATE INDEX status_hour_idx ON log_sample (status, hh);');
+    add(details,'p','','两组各预热一次。下方为三次计时中居中的那次执行计划。缓冲块访问按根节点 Local Hit Blocks 与 Local Read Blocks 相加，包含重复访问。');
+    for(const row of [a,b]){
+      add(details,'b','',(row.stage?'建后':'建前')+'  '+row.times.map(formatMs).join('  /  '));
+      add(details,'pre','',JSON.stringify(row.raw,null,2));
+    }
+  }
   const daysCard=add(view,'section','dbDays');
   const daysHeader=add(daysCard,'div','dbDaysHeader');
   add(daysHeader,'h3','','历史发布批次');
@@ -153,11 +252,17 @@ window.mountDatabaseExplorer = (parent, api, notify) => {
   }
   function show(mode){
     if(!overview){active=mode;return}
+    tabs.index.hidden=!overview.index_experiment;
+    if(mode==='index'&&tabs.index.hidden)mode='data';
     active=mode;requestId++;
+    lab.hidden=mode!=='index';
+    grid.hidden=note.hidden=daysCard.hidden=mode==='index';
+    layout.classList.toggle('ixOpen',mode==='index');
     for(const [id,button] of Object.entries(tabs))button.setAttribute('aria-pressed',String(id===mode));
     treeSchema.classList.toggle('active',mode==='schema');
     tableNode.classList.toggle('active',mode==='data');
     filter.hidden=paging.hidden=mode!=='data';note.textContent='';
+    if(mode==='index')return;
     if(mode==='data')loadRows();
     else if(mode==='schema'){
       textTable(['序号','字段','数据类型','可为空'],overview.columns.map(row=>[

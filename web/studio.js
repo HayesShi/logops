@@ -269,6 +269,12 @@ if(local){
   databaseEntry.textContent='数据库浏览 ↗';
   databaseEntry.onclick=()=>window.openStation('数据库');
   $('#tasks').append(databaseEntry);
+  if(classroom){
+    const testIndex=document.createElement('button');
+    testIndex.textContent='索引实测 ↗';
+    testIndex.onclick=()=>window.openStation('数据库','index');
+    $('#tasks').append(testIndex);
+  }
   const quickTasks=classroom?['检查服务','重新生成报告','全库备份','备份并恢复演练']:['检查服务','恢复服务','重启网页','重新生成报告','备份并恢复演练','七天归档','镜像对比'];
   for(const text of quickTasks){
     const b=document.createElement('button');b.textContent=text;

@@ -36,6 +36,30 @@ class GraphTests(unittest.TestCase):
         app.steps.clear();app.pending_plans.clear()
         self.temp.cleanup()
 
+    def test_index_validation_and_roles(self):
+        request = dict(action="index-test", code=503, hour=12)
+        with patch.object(app, "run") as runner:
+            for role in ["访客", "运维员"]:
+                self.assertIn("error", app.automation_action(request, role, "tester"))
+            for changes in [{"code": True}, {"code": 99}, {"code": "503"}, {"hour": -1},
+                            {"hour": 24}, {"hour": False}, {"sql": "SELECT 1"}, {"code": 600}]:
+                with self.assertRaises(ValueError):
+                    app.automation_action({**request, **changes}, app.DEMO_ROLE, "tester")
+            with app.lock:
+                self.assertIn("error", app.automation_action(request, app.DEMO_ROLE, "tester"))
+            runner.assert_not_called()
+
+    def test_index_command_and_failure(self):
+        request = dict(action="index-test", code=200, hour=None)
+        with patch.object(app, "run") as runner:
+            runner.return_value = SimpleNamespace(returncode=0, stdout='{"same_rows":true}')
+            result = app.automation_action(request, app.DEMO_ROLE, "tester")
+            self.assertTrue(result["same_rows"])
+            runner.assert_called_once_with(["./index.sh","200","all","--json"], 30)
+            runner.return_value = SimpleNamespace(returncode=0, stdout='not a result')
+            self.assertIn("error", app.automation_action(request, "管理员", "tester"))
+            self.assertFalse(app.lock.locked())
+
     def test_automatic_edges_and_custom_labels(self):
         result=validate_graph(graph(),app.TASKS)
         self.assertEqual(result["actions"],["check","backup","restore"])
