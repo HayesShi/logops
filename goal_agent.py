@@ -282,14 +282,22 @@ class Goal:
                 app.lock.release()
 
 
-def start(app, payload, role, user):
+def validate_request(app, payload):
     goal, scopes = payload.get("q"), payload.get("allow", [])
     if not app.key:
-        return {"error": "需要先连接 DeepSeek，未启动任务。"}
+        raise ValueError("需要先连接 DeepSeek，未启动任务。")
     if not isinstance(goal, str) or not 0 < len(goal.strip()) <= 360 or KEY_PATTERN.search(goal):
-        return {"error": "请输入 1 到 360 字的目标，不要输入密钥。"}
+        raise ValueError("请输入 1 到 360 字的目标，不要输入密钥。")
     if not isinstance(scopes, list) or not all(s in ("report", "backup", "restore", "missing") for s in scopes):
-        return {"error": "授权范围无效"}
+        raise ValueError("授权范围无效")
+
+
+def start(app, payload, role, user, scheduled_at=None):
+    try:
+        validate_request(app, payload)
+    except ValueError as exc:
+        return {"error": str(exc)}
+    goal, scopes = payload["q"], payload.get("allow", [])
     previous = payload.get("follow")
     context = None
     if previous:
@@ -305,6 +313,8 @@ def start(app, payload, role, user):
     try:
         job = dict(id=secrets.token_hex(8), adaptive=True, source="DeepSeek · 自主执行", role=role,
                    goal=goal.strip(), started=int(time.time()), ended=None, status="running", steps=[])
+        if scheduled_at is not None:
+            job.update(source="定时启动 · DeepSeek", scheduled_at=scheduled_at)
         with app.guard:
             app.steps.clear()
             app.active_workflow = job

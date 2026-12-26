@@ -36,6 +36,8 @@ key=""
 steps=[]
 active_workflow = None
 active_goal = None
+scheduled_job = None
+classroom_until = None
 pending_plans = {}
 
 def run(cmd,timeout=12,input_text=None):
@@ -383,6 +385,9 @@ def automation_view(role):
                          else all(s.get("action") in catalog for s in w["steps"]))]
         return {
             "role": role, "ai": bool(key) and role in ("管理员", DEMO_ROLE),
+            "scheduler": True, "server_time": time.time(),
+            "schedule": (copy.deepcopy(scheduled_job["view"]) if scheduled_job
+                         and scheduled_job["role"] == role else None),
             "runtime": runtime,
             "catalog": [{"action": action, "title": values[0]} for action, values in catalog.items()] if role != "访客" else [],
             "workers": copy.deepcopy(library.get("workers", {})) if role != "访客" else {},
@@ -437,6 +442,83 @@ def keep_preview(plan, user, parent=None):
             "steps": steps, "graph": plan["graph"]}
 
 
+def fire_schedule(job):
+    with guard:
+        if scheduled_job is not job or job["view"]["status"] != "pending":
+            return
+        job["view"]["status"] = "starting"
+    actor.name = job["user"]
+    try:
+        if job["role"] == DEMO_ROLE and classroom_until and time.monotonic() >= classroom_until:
+            raise ValueError("配对已过期，请重新预约")
+        if "plan" in job:
+            if not lock.acquire(False):
+                raise ValueError("到点时有其他任务运行，本次未启动")
+            try:
+                plan = job["plan"]
+                plan["source"] = "定时启动 · " + plan["source"]
+                result = workflow_result(plan)
+            finally:
+                lock.release()
+        else:
+            result = goal_agent.start(sys.modules[__name__], job["request"], job["role"],
+                                      job["user"], scheduled_at=job["view"]["due"])
+        if result.get("error"):
+            raise ValueError(result["error"])
+        with guard:
+            job["view"].update(status="started", run=result.get("id") or result["workflow"]["id"])
+    except Exception as exc:
+        with guard:
+            job["view"].update(status="error", error=str(exc) if isinstance(exc, ValueError)
+                               else "定时任务启动异常，请核对执行历史")
+
+
+def schedule_action(payload, role, user, catalog):
+    global scheduled_job
+    with guard:
+        current = scheduled_job
+        if payload["action"] == "cancel-schedule":
+            if not current or current["role"] != role or current["user"] != user or (
+                    current["view"]["id"] != payload.get("id") or current["view"]["status"] != "pending"):
+                return {"error": "该预约已结束或已开始执行"}
+            current["timer"].cancel()
+            scheduled_job = None
+            return {"ok": True}
+        if current and current["view"]["status"] in ("pending", "starting"):
+            return {"error": "已有待执行的预约，请先取消或等待它启动"}
+        delay = payload.get("delay")
+        if type(delay) is not int or not 1 <= delay <= 86400:
+            raise ValueError("请设置一天内的启动时间")
+        if role == DEMO_ROLE and classroom_until and time.monotonic()+delay >= classroom_until:
+            raise ValueError("启动时间超出本次配对时限，请缩短倒计时")
+        job = {"user": user, "role": role}
+        token = payload.get("token")
+        if token is not None:
+            entry = pending_plans.get(token) if isinstance(token, str) else None
+            if not entry or entry["owner"] != user or entry["expires"] <= time.monotonic():
+                raise ValueError("计划已失效，请重新生成")
+            plan = entry["plan"]
+            if any(action not in catalog for action in plan["actions"]):
+                raise ValueError("此会话无权执行该计划")
+            job["plan"] = copy.deepcopy(plan)
+            title = " → ".join(catalog[a][0] for a in plan["actions"])
+        else:
+            goal_agent.validate_request(sys.modules[__name__], payload)
+            job["request"] = {k: payload.get(k) for k in ("q", "allow", "follow")}
+            job["request"]["allow"] = payload.get("allow", [])
+            title = payload["q"]
+        job["view"] = {"id": secrets.token_hex(8), "due": time.time()+delay,
+                       "title": title, "status": "pending"}
+        timer = threading.Timer(delay, fire_schedule, args=(job,))
+        timer.daemon = True
+        job["timer"] = timer
+        timer.start()
+        scheduled_job = job
+        if token:
+            del pending_plans[token]
+        return {"ok": True, "schedule": copy.deepcopy(job["view"]), "server_time": time.time()}
+
+
 def automation_action(payload, role, user):
     if role not in ("管理员", DEMO_ROLE):
         audit("拒绝自动化操作", "权限不足")
@@ -453,6 +535,8 @@ def automation_action(payload, role, user):
         return {"error": "任务已结束或不属于当前演示"}
     catalog = DEMO_TASKS if role == DEMO_ROLE else TASKS
     library = demo_library if role == DEMO_ROLE else state
+    if action in ("schedule", "cancel-schedule"):
+        return schedule_action(payload, role, user, catalog)
     if action == "recovery":
         if role != "管理员":
             return {"error": "自动恢复仅限本机管理员。"}

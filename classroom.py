@@ -230,6 +230,7 @@ def main():
                 print(f"浏览器打开 http://{app.host}/")
                 while not server.pairing.approve(input("请输入浏览器显示的六位配对码 ").strip()):
                     print("配对码无效或已过期，请刷新网页后重试。")
+                app.classroom_until = server.pairing.until
                 state = "DeepSeek 已连接" if app.key else "离线模式，AI 自动执行不可用"
                 print(f"浏览器已配对 · {state} · 45 分钟。保持窗口打开，按 Ctrl+C 结束。", flush=True)
                 threading.Thread(target=app.sampler, daemon=True, name="station-sampler").start()

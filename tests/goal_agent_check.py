@@ -24,6 +24,45 @@ def call(name, **args):
 
 
 class GoalTests(unittest.TestCase):
+    def test_timed_goal(self):
+        with patch.object(app, "scheduled_job", None), patch.object(app.threading, "Timer") as timer, \
+                patch.object(app.goal_agent, "start", return_value={"id":"actual"}) as start:
+            payload = dict(action="schedule", delay=10, q="检查报表")
+            booked = app.automation_action(payload, ROLE, ROLE)["schedule"]
+            self.assertEqual(booked["status"], "pending")
+            self.assertEqual(timer.call_args.args[0], 10)
+            self.assertIn("error", app.automation_action(payload, ROLE, ROLE))
+            job = app.scheduled_job
+            cancel = dict(action="cancel-schedule", id=booked["id"])
+            self.assertIn("error", app.automation_action(cancel, "管理员", "管理员"))
+            self.assertTrue(app.automation_action(cancel, ROLE, ROLE)["ok"])
+            app.fire_schedule(job)
+            start.assert_not_called()
+            app.automation_action(payload, ROLE, ROLE)
+            app.fire_schedule(app.scheduled_job)
+            app.fire_schedule(app.scheduled_job)
+            start.assert_called_once()
+            self.assertEqual(app.automation_view(ROLE)["schedule"]["run"], "actual")
+
+    def test_timed_plan(self):
+        with patch.object(app, "scheduled_job", None), patch.object(app.threading, "Timer"), \
+                patch.object(app, "workflow_result", return_value={"workflow":{"id":"actual"}}) as run:
+            plan = {"actions":["check"], "source":"测试"}
+            with patch.dict(app.pending_plans, {"abc":{"plan":plan,"owner":ROLE,"expires":float("inf")}}):
+                payload = dict(action="schedule", delay=8, token="abc")
+                app.automation_action(payload, ROLE, ROLE)
+                self.assertNotIn("abc", app.pending_plans)
+                run.assert_not_called()
+                app.fire_schedule(app.scheduled_job)
+                run.assert_called_once()
+                self.assertEqual(app.scheduled_job["view"]["status"], "started")
+
+    def test_expiry_and_delay_limits(self):
+        with patch.object(app, "classroom_until", 1), patch.object(app, "scheduled_job", None):
+            for delay in (False, -1, 0, 100000, 5):
+                self.assertRaises(ValueError, app.automation_action,
+                                  dict(action="schedule",delay=delay,q="检查网页"), ROLE, ROLE)
+
     def test_online_waits_for_key_and_validates(self):
         sample = "sk-" + "x" * 18
         with patch.dict(classroom.os.environ, {"DEEPSEEK_API_KEY": ""}), \

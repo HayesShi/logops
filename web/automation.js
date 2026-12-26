@@ -1,3 +1,48 @@
+const timedDemoGoal='先实测报表能否打开，再查数据库实际行数和近期告警。如果报表打不开，继续查看服务和机器负载。最后告诉我检查结果。';
+function readDelayNumber(raw){
+  if(/^\d+$/.test(raw))return Number(raw);
+  const digits='零一二三四五六七八九';
+  const parts=raw.replace('两','二').split('十');
+  if(parts.length===1)return digits.indexOf(parts[0]);
+  if(parts.length!==2||parts.some(p=>p.length>1))return NaN;
+  return (parts[0]?digits.indexOf(parts[0]):1)*10+(parts[1]?digits.indexOf(parts[1]):0);
+}
+
+function timingRequest(text,now=new Date()){
+  const relative=text.match(/([0-9零一二两三四五六七八九十]+)\s*(秒钟?|分钟|小时)\s*(?:以?后|之后|倒计时|再开始|再执行)/);
+  const clock=text.match(/(?:今天|今晚|下午|上午|晚上|中午|早上|到|在|定时|定在|^)\s*([0-9零一二两三四五六七八九十]{1,3})(?:[:：](\d{2})|点(?:([0-9零一二两三四五六七八九十]{1,3})分?|半)?)(?=钟|左右|整|开始|执行|启动|自动|帮|检查|跑|再|[，。,\s]|$)/);
+  const timed=/定时|预约|倒计时|延迟|过一会|稍后|到点|每隔|每天|每周|每分钟|每小时|明天.{0,6}(?:点|:|：)/.test(text);
+  const clockAction=clock&&(/开始|启动|执行|到时|提醒|自动|定在/.test(text)||/^(帮我|检查|再|跑)/.test(text.slice(clock.index+clock[0].length).trim()));
+  if(!relative&&!timed&&!clockAction)return null;
+  if(/每隔|每[天周日月]|每(?:\d+)?(?:分钟|小时|秒)|反复执行|循环执行/.test(text))
+    return {error:'这里支持单次预约。请指定一次启动时间，例如「30 秒后检查网页」。'};
+  if(/明天|后天|下周|取消预约|取消定时|不要定时|别定时|先别执行/.test(text))
+    return {error:'请核对本次启动时间，或选择立即执行。'};
+  const countdown=text.match(/(?:倒计时|延迟|等|过)\s*([0-9零一二两三四五六七八九十]+)\s*(秒钟?|分钟|小时)/);
+  const duration=relative||countdown;
+  let delay=10,at=null,matched='';
+  if(duration){
+    delay=readDelayNumber(duration[1])*({分钟:60,小时:3600}[duration[2]]||1);
+    matched=duration[0];
+    if(!Number.isInteger(delay)||delay<1||delay>86400)return {error:'请输入 1 秒到 24 小时内的时间。'};
+  }else if(clock){
+    matched=clock[0];
+    let hour=readDelayNumber(clock[1]);
+    const minute=readDelayNumber(clock[2]||clock[3]||(matched.includes('半')?'30':'0'));
+    if(/下午|晚上|今晚|中午/.test(matched)&&hour<12)hour+=12;
+    if(!Number.isInteger(hour)||!Number.isInteger(minute)||hour<0||minute<0||hour>23||minute>59)return {error:'请检查小时和分钟。'};
+    at=new Date(now);
+    at.setHours(hour,minute,0,0);
+    if(at<=now)return {error:'今天这个时间已经过了，请换一个时间。'};
+  }else if(/(?:\d+|[一二三四五六七八九十]+)(?:点|秒|分|小时|:|：)/.test(text)){
+    return {error:'请写清启动时间，例如「十秒后」或「今天 15:30」。'};
+  }
+  const core=text.replace(matched,'').replace(/(?:定时|倒计时|预约|到点|延迟|稍后|过一会儿?)/g,'').replace(/^[，,、。！\s]+/,'').trim();
+  const demo=/(?:老师|演示|展示|示范|工作流|试试|看看效果)/.test(text)&&
+    !core.replace(/(?:自动|启动|开始|执行|运行|老师|演示|展示|示范|工作流|流程|试试|看看|效果|一下|功能|可以|这个|一个|我们|同学|我要|我想|能不能|帮我|给我|任务|怎么|如何|安排|设置|开启|做个|弄个|做|我|给|能|的|让|个|看|跑|下|[，。！？、,\s])/g,'');
+  return {delay,at,goal:demo?timedDemoGoal:core,demo};
+}
+
 function goalEvidence(step) {
   const e=step.evidence;
   if(!e)return step.detail||step.effect||'';
@@ -174,6 +219,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
   modes.append(newMode,editMode);
   const presets=add(tools,'div','automationPresets');
   const examples=[
+    ['定时演示','我要给老师演示这个能自动定时开始的工作流'],
     ['追查报错','大家说老是点不开。帮我找找哪个页面服务器报错次数最多，再看看这个页面几点错得最多，顺手试试现在报表能不能打开。'],
     ['对比时段','上午九点到十一点和下午两点到四点，哪边访问多？哪边出错的比例高？帮我看看差在哪。'],
     ['按需备份','看看之前存的东西还在不在。有就用最近那份试试能不能找回来，没有才新存一份再试。别影响我现在用的。'],
@@ -212,6 +258,124 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
   previewButton.type='submit';previewButton.disabled=true;
   const autoButton=add(actionRow,'button','automationPrimary','AI 自动执行');
   autoButton.type='submit';autoButton.disabled=true;autoButton.hidden=true;
+  const timingBar=add(form,'div','timingBar');
+  const timingMode=add(timingBar,'select');
+  timingMode.setAttribute('aria-label','启动方式');
+  for(const [value,label] of [['now','立即执行'],['delay','倒计时'],['at','指定时间']]){
+    const option=add(timingMode,'option','',label);
+    option.value=value;
+  }
+  const delayBox=add(timingBar,'input');
+  delayBox.type='number';delayBox.min=1;delayBox.max=86400;delayBox.value=10;
+  delayBox.setAttribute('aria-label','等待秒数');
+  const delayLabel=add(timingBar,'span','','秒后启动');
+  const clockBox=add(timingBar,'input');
+  clockBox.type='time';clockBox.setAttribute('aria-label','今天启动时间');
+  const timingHelp=add(timingBar,'span','timingHelp');
+  const timedTask=add(form,'div','timedTask');
+  const appointment=add(workflowLane,'div','timedTask');
+  const remaining=add(appointment,'strong');
+  const appointmentText=add(appointment,'span');
+  const cancelTimer=btn('取消定时',cancelAppointment,'automationOutline');
+  appointment.append(cancelTimer);
+  appointment.hidden=timedTask.hidden=true;
+  let schedule=null, browserTimer=null, serverOffset=0, timingIssue='', timedGoal='', suggested=false;
+  let changingSchedule=false;
+  const waiting=()=>schedule?.status==='pending'||schedule?.status==='starting';
+  function timeFields(){
+    delayBox.hidden=delayLabel.hidden=timingMode.value!=='delay';
+    clockBox.hidden=timingMode.value!=='at';
+    timingHelp.textContent=timingIssue||(timingMode.value==='at'?'今天 · 浏览器当地时间':
+      timingMode.value==='delay'?'从确认后开始计时':'');
+    timedTask.hidden=!suggested||timingMode.value==='now'||Boolean(timingIssue);
+    timedTask.textContent=timedTask.hidden?'':'演示任务 · '+timedGoal;
+  }
+  function readTiming(){
+    const parsed=timingRequest(question.value.trim());
+    timingIssue=parsed?.error||'';
+    timedGoal=parsed?.goal??question.value.trim();
+    suggested=Boolean(parsed?.demo);
+    timingMode.value=parsed?.at?'at':parsed?'delay':'now';
+    if(parsed?.at)clockBox.value=parsed.at.toTimeString().slice(0,5);
+    if(parsed?.delay)delayBox.value=parsed.delay;
+    timeFields();
+  }
+  for(const field of [timingMode,delayBox,clockBox])field.oninput=()=>{
+    timingIssue='';timeFields();updateControls();
+  };
+  function getDelay(){
+    if(timingIssue)throw Error(timingIssue);
+    if(timingMode.value==='now')return 0;
+    let seconds=Number(delayBox.value);
+    if(timingMode.value==='at'){
+      const date=new Date();
+      const [h,m]=clockBox.value.split(':').map(Number);
+      date.setHours(h,m,0,0);
+      seconds=Math.ceil((date.getTime()-Date.now())/1000);
+    }
+    if(!Number.isInteger(seconds)||seconds<1||seconds>86400)throw Error('请选择未来 24 小时内的启动时间。');
+    return seconds;
+  }
+  function drawAppointment(){
+    appointment.hidden=!waiting();
+    if(appointment.hidden)return;
+    const left=Math.max(0,Math.ceil(schedule.due-Date.now()/1000-serverOffset));
+    const when=new Date((schedule.due-serverOffset)*1000).toLocaleTimeString('zh-CN',{hour12:false});
+    remaining.textContent=left?'还有 '+left+' 秒':'正在启动…';
+    appointmentText.textContent=when+' · '+originalGoal(schedule.title)+(snapshot.scheduler?'':' · 本次请保持编排页打开');
+    cancelTimer.disabled=changingSchedule||schedule.status!=='pending';
+  }
+  function syncSchedule(value){
+    if(!value.scheduler||changingSchedule)return;
+    const wasWaiting=waiting();
+    const next=value.schedule;
+    if(next?.id!==schedule?.id&&next?.status==='pending')serverOffset=value.server_time-Date.now()/1000;
+    schedule=next;
+    if(wasWaiting&&!waiting())taskNotice.textContent=next?.error||(next?'已到点，任务已启动。':'预约已取消。');
+    if(next?.status==='error'&&!question.value)taskNotice.textContent=next.error;
+    drawAppointment();
+  }
+  async function cancelAppointment(){
+    if(!waiting()||changingSchedule)return;
+    changingSchedule=true;drawAppointment();
+    try{
+      if(snapshot.scheduler)await api('automation',{action:'cancel-schedule',id:schedule.id});
+      else clearTimeout(browserTimer);
+      schedule=null;taskNotice.textContent='已取消定时，可修改后重新预约。';
+    }catch(error){taskNotice.textContent=error.message}
+    finally{changingSchedule=false;drawAppointment();updateControls()}
+  }
+  // Keep already paired classrooms usable until their next server restart.
+  function localAppointment(payload,delay,title){
+    if(payload.token&&Date.now()+delay*1000>=preview.expiresAt)throw Error('计划将在启动前过期，请缩短倒计时。');
+    serverOffset=0;
+    schedule={title,due:Date.now()/1000+delay,status:'pending'};
+    browserTimer=setTimeout(async()=>{
+      if(disposed||!waiting())return;
+      schedule.status='starting';drawAppointment();
+      try{
+        const result=await api('automation',payload);
+        taskNotice.textContent=result.message||'已到点，任务已启动。';
+      }catch(error){taskNotice.textContent=error.message}
+      finally{schedule=null;drawAppointment();updateControls();await refresh()}
+    },delay*1000);
+  }
+  async function reserve(payload,delay,title){
+    changingSchedule=true;busy=true;updateControls();
+    try{
+      if(snapshot.scheduler){
+        const result=await api('automation',{...payload,action:'schedule',delay});
+        schedule=result.schedule;serverOffset=result.server_time-Date.now()/1000;
+      }else localAppointment(payload,delay,title);
+      hiddenRun=snapshot.workflows[0]?.id;
+      selectedRun=null;selectedStep={lane:'workflow',index:0};
+      preview=null;draft.hidden=true;requests=[];needsReview=false;revising=false;
+      question.value='';resetScope();clearFollow();readTiming();
+      taskNotice.textContent='';renderGraphs(true);
+    }catch(error){taskNotice.textContent=error.message}
+    finally{changingSchedule=false;busy=false;drawAppointment();updateControls()}
+  }
+  readTiming();
   const followRow=add(form,'div','goalOptions');
   let follow=null;
   const contextText=add(followRow,'span');
@@ -260,7 +424,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     const job=graphData().workflow;
     follow=job.id;followRow.hidden=false;
     contextText.textContent='接着上次的问题 · '+originalGoal(job.goal).slice(0,38);
-    selectedRun=null;revising=false;question.value='';resetScope();
+    selectedRun=null;revising=false;question.value='';resetScope();readTiming();
     question.placeholder='例如「刚才那个页面呢？单独看看下午的情况」';
     renderGraphs(true);updateControls();question.focus();
   },'automationBack');
@@ -293,7 +457,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
   const planActions=add(workflowLane,'div','automationActions automationConfirm');
   const planNotice=add(planActions,'span','automationPlanNotice');
   const reuse=btn('重填原话',()=>{
-    question.value=requests[0];
+    question.value=requests[0];readTiming();
     switchMode(false);
   },'automationOutline');
   const launchButton=btn('执行计划',executePlan,'automationPrimary','Play');
@@ -405,6 +569,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
   }
 
   question.oninput=()=>{
+    readTiming();
     resetScope();
     taskNotice.textContent='';
     updateControls();
@@ -413,11 +578,28 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     event.preventDefault();
     updateControls();
     if(previewButton.disabled)return;
-    const request=question.value.trim();
+    let delay;
+    try{delay=getDelay()}catch(error){taskNotice.textContent=error.message;return}
+    const request=delay||suggested?timedGoal:question.value.trim();
+    if(!request){
+      taskNotice.textContent='请补充到点要做的事，或点击「定时演示」。';return;
+    }
     const parent=revising?preview.token:undefined;
     const automatic=event.submitter===autoButton;
     if(follow&&!automatic)return;
     if(automatic && (autoButton.hidden||autoButton.disabled||parent))return;
+    if(delay&&snapshot.ai&&!parent){
+      if(!automatic){
+        taskNotice.textContent='到点后由 DeepSeek 根据实际结果决定步骤。核对时间和任务后，点「确认定时」。';
+        timedTask.hidden=false;
+        timedTask.textContent='待确认 · '+request;
+        hiddenRun=snapshot.workflows[0]?.id;
+        renderGraphs(true);return;
+      }
+      const allow=suggested?[]:Object.keys(scopes).filter(k=>scopes[k].checked);
+      await reserve({action:'goal',q:goalWithSources(request),allow,follow},delay,request);
+      return;
+    }
     if(automatic){
       busy=true;
       const allow=Object.keys(scopes).filter(k=>scopes[k].checked);
@@ -447,7 +629,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
       const timeout=new Promise((_,reject)=>{
         deadline=setTimeout(()=>reject(Error('生成超时，请重试。')),45000);
       });
-      const result=await Promise.race([api('automation',{action:'preview',q:request,previous:parent}),timeout]);
+      const result=await Promise.race([api('automation',{action:'preview',q:delay&&suggested?'检查服务':request,previous:parent}),timeout]);
       if(disposed)return;
       if(result.clarify){
         taskNotice.textContent=result.source+' · '+result.clarify;
@@ -472,6 +654,12 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     updateControls();
     if(launchButton.disabled)return;
     const plan=preview;
+    let delay;
+    try{delay=getDelay()}catch(error){taskNotice.textContent=error.message;return}
+    if(delay){
+      await reserve({action:'execute',token:plan.token},delay,plan.steps.map(s=>s.title).join(' → '));
+      return;
+    }
     const original=requests;
     preview=null;running=true;
     draft.hidden=true;
@@ -680,7 +868,14 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     const admin=snapshot.role==='管理员';
     const hasText=Boolean(question.value.trim());
     const expired=preview && preview.expiresAt<=Date.now();
-    const working=busy||running;
+    const working=busy||running||waiting();
+    const timed=timingMode.value!=='now';
+    timingMode.disabled=delayBox.disabled=clockBox.disabled=working;
+    timingBar.hidden=waiting();
+    if(suggested&&timed)timedTask.textContent=snapshot.ai?'演示任务 · '+timedGoal:'离线演示 · 到点后执行项目巡检。';
+    autoButton.textContent=timed?'确认定时':'AI 自动执行';
+    launchButton.textContent=timed?'确认定时':'执行计划';
+    if(!timed)launchButton.insertAdjacentHTML('afterbegin',icon('Play'));
     const otherJob=snapshot.workflows[0]?.status==='running'||snapshot.recovery.current?.status==='running';
     const readonly=!canPlan()||Boolean(selectedRun);
     form.hidden=readonly;
@@ -693,9 +888,9 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     newMode.setAttribute('aria-pressed',String(!revising));
     editMode.setAttribute('aria-pressed',String(revising));
     presets.hidden=revising;
-    previewButton.textContent=revising?'更新计划':'生成计划';
+    previewButton.textContent=revising?'更新计划':timed&&snapshot.ai?'查看安排':'生成计划';
     autoHint.hidden=autoButton.hidden=!snapshot.ai||revising||readonly;
-    permissions.hidden=autoButton.hidden;
+    permissions.hidden=autoButton.hidden||suggested&&timed;
     scopes.missing.parentElement.hidden=!scopes.backup.checked;
     for(const input of Object.values(scopes))input.disabled=working;
     for(const b of presets.children)b.hidden=!snapshot.ai&&b.dataset.online==='true';
@@ -728,6 +923,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
       if(disposed)return;
       const firstLoad=!snapshot;
       snapshot=value;
+      syncSchedule(value);
       if(firstLoad && initialRequest)hiddenRun=value.workflows[0]?.id;
       provider.textContent=value.ai?'DeepSeek 已连接':'规则规划 · AI 未连接';
       connectAI.hidden=value.ai||!canPlan();
@@ -745,5 +941,6 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
   }
   refresh();
   const timer=setInterval(refresh,1500);
-  return {dispose:()=>{disposed=true;clearInterval(timer);editor?.dispose()}};
+  const ticker=setInterval(drawAppointment,250);
+  return {dispose:()=>{disposed=true;clearInterval(timer);clearInterval(ticker);clearTimeout(browserTimer);editor?.dispose()}};
 };

@@ -201,3 +201,11 @@
 .station .goalOptions label{display:flex;align-items:center;gap:5px;cursor:pointer;color:var(--ops-ink)}
 .station .goalOptions input{width:15px;height:15px;margin:0;accent-color:var(--ops-blue)}
 .station .automationReceipt{white-space:pre-line;max-height:420px;overflow:auto}
+.station .timingBar,.station .timedTask{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:10px 0;font-size:13px}
+.station .timingBar input,.station .timingBar select{font:inherit;padding:6px 9px;background:white;color:var(--ops-ink);border:1px solid #b7c5d6;border-radius:4px;width:auto}
+.station .timingBar input[type=number]{width:86px}
+.station .timingHelp{color:var(--ops-muted)}
+.station .timedTask{border-left:3px solid var(--ops-blue);background:#f0f6ff;padding:12px 14px;line-height:1.65}
+.station .timedTask strong{font-size:16px;font-variant-numeric:tabular-nums;color:#174f91}
+.station .timedTask span{flex:1 1 260px;overflow-wrap:anywhere}
+.station .timedTask button{border:1px solid #99b2ce;background:white;border-radius:4px;padding:7px 12px;color:#204f85}
