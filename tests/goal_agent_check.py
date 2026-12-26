@@ -187,11 +187,24 @@ class GoalTests(unittest.TestCase):
         job = self.review_run("只看数据库有几行")
         self.assertEqual([s["action"] for s in job["steps"]], ["database"])
 
-    def test_overview_when_model_asks_again(self):
-        job = self.review_run("演示自动化运维全流程", online=True)
-        self.assertIn("本机核查", job["source"])
-        self.assertEqual(job["status"], "ok")
-        self.assertIn("17 行", job["answer"])
+    def test_online_model_owns_scope_and_stop_condition(self):
+        text = "展示一套完整的自动化运维全过程"
+        with patch.object(app.goal_agent, "review_scope", side_effect=AssertionError("offline scope")), \
+                patch.object(app.goal_agent, "review", side_effect=AssertionError("offline workflow")):
+            for decisions, expected in (
+                    ([call("alerts"), call("traffic", seconds=90)], ["alerts", "traffic"]),
+                    ([call("query", group=["path"]), call("backups"), call("alerts")],
+                     ["query", "backups", "alerts"])):
+                answers = iter(decisions + [{"answer":"检查结束"}])
+                with patch.object(app, "chat", side_effect=lambda *a: {"content":json.dumps(next(answers))}):
+                    result = app.automation_action(dict(action="goal", q=text), ROLE, ROLE)
+                    self.assertIn("id", result)
+                    job = self.wait()
+                    self.assertEqual(job["status"], "ok")
+                    self.assertEqual([s["action"] for s in job["steps"]], expected)
+            job = self.review_run(text, online=True)
+            self.assertEqual(job["status"], "blocked")
+            self.assertEqual(job["steps"], [])
 
     def test_pairing_stays_open_while_connecting(self):
         def connect():

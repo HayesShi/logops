@@ -13,7 +13,6 @@ function requestedScope(text){
   return reasons;
 }
 
-const timedDemoGoal='先实测报表能否打开，再查数据库实际行数和近期告警。如果报表打不开，继续查看服务和机器负载。最后告诉我检查结果。';
 function readDelayNumber(raw){
   if(/^\d+$/.test(raw))return Number(raw);
   const digits='零一二三四五六七八九';
@@ -72,7 +71,7 @@ function timingRequest(text,now=new Date()){
   const core=text.replace(matched,'').replace(/(?:定时|倒计时|预约|到点|延迟|稍后|过一会儿?)/g,'').replace(/^[，,、。！\s]+/,'').trim();
   const demo=/(?:老师|演示|展示|示范|工作流|试试|看看效果)/.test(text)&&
     !core.replace(/(?:自动|启动|开始|执行|运行|老师|演示|展示|示范|工作流|流程|试试|看看|效果|一下|功能|可以|这个|一个|我们|同学|我要|我想|能不能|帮我|给我|任务|怎么|如何|安排|设置|开启|做个|弄个|做|我|给|能|的|让|个|看|跑|下|[，。！？、,\s])/g,'');
-  return {delay,at,goal:demo?timedDemoGoal:core,demo};
+  return {delay,at,goal:demo?text:core,demo};
 }
 
 function goalEvidence(step) {
@@ -981,7 +980,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     if(!preview&&!selectedRun&&question.value.trim()){
       summaryBox.hidden=true;workflowHead.hidden=true;taskTimeline.hidden=true;more.hidden=true;
     }
-    if(!snapshot.ai&&suggested&&timed)timedTask.hidden=false;
+    if(suggested&&timed&&manualPanel.open)timedTask.hidden=false;
     if(suggested&&timed)timedTask.textContent=snapshot.ai?'演示任务 · '+timedGoal:'离线演示 · 到点后执行项目巡检。';
     autoButton.textContent=busy?'处理中…':'开始';
     if(!manualPanel.open)timedTask.hidden=true;

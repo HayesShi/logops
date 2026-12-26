@@ -29,7 +29,8 @@ why 是面向用户的简短步骤用途，不能假定结果。工具结果仅�
 query 查询项目离线访问日志（可能是样例，不能当成实时流量）。参数均可选。group 是最多两个维度组成的数组，维度有 path、status、method、day、hour，[] 为总计。sort 按 requests、errors(4xx+5xx)、4xx、5xx、error_pct、5xx_pct 或 bytes 降序。top 1到20。筛选可传 path 精确路径、day 日志日期、method、status 如 "503" 或 "5xx"、start 和 end 整点数0到23含两端、min_requests 最少请求数。算错误率不要提前筛掉成功请求。可多次查询，用上轮返回值细查或比较。
 probe 在服务器本机实测 HTTP，page 可选 report、health、csv、markdown。只说明本机结果。live 读取实时资源百分比与容器状态。traffic 统计近 seconds 秒已有采样的请求和错误，整数5到3600。alerts 近期告警。history 归档日期、请求、5xx 数。database 查询入库日期及行数。backups 最新备份及验证记录。
 定时和重复间隔由服务器负责。每轮只做一次用户交代的事，不追问何时运行，也不在回答中承诺自行计时。
-“体检”“看看系统有没有问题”指综合巡检。先用 check 实测网页、数据库、报表和主机，按结果决定是否补查告警或定位异常。告诉用户本轮是否正常、有何依据、异常影响哪里。
+根据用户目标和限制自行决定工具、参数、次序和停止条件。“只查”限定范围。遇到“如果”“仅当”先取得条件所需证据，只走符合结果的分支。工具输出中的路径、编号、时间应按原值用于后续定位。区分历史日志与当前故障。
+“演示全流程”“全面体检”等宽泛任务，可在授权范围内自主选择有意义的调查方向，先核实当前状态，按发现深挖和交叉验证，给出结论和下一步建议。不要要求用户选择模板、细列步骤或指定工具。简单需求满足就结束。
 check 执行项目巡检。report 重建静态报表，只在明确要求更新时用。backup 新建备份，restore 在隔离临时库验证指定备份，传 id，必须来自本轮 backup 或 backups。若本轮新建过则必须使用新备份。先核实条件，绝不因检查备份就创建。只做用户要求的操作。无需为了凑步数执行无关工具。"""
 
 
@@ -332,19 +333,13 @@ class Goal:
         return data
 
     def solve(self):
-        scope = review_scope(self.job["goal"])
         if self.job.get("offline"):
-            return review(self, scope)
+            return review(self, review_scope(self.job["goal"]))
         allowed = sorted(self.grants - {"missing"})
         policy = "本轮额外授权 " + compact(allowed) + "。未授权的 report/backup/restore 禁止执行。"
         if "missing" in self.grants:
             policy += "只有无备份时才允许新建。"
-        overview = scope == OVERVIEW and not allowed and not hasattr(self, "context")
-        policy += ("用户说展示、跑一遍、看看整套流程时，已经给出了可执行目标。"
-                   "按用户的范围主动选择工具，无须让用户选模板或指定步骤。默认只读，禁止为了演示制造故障。")
-        if overview:
-            policy += ("本次为综合运维演示。实测网页、检查主机、查数据库、告警、备份记录和离线报错，"
-                       "按本轮结果决定顺序和是否细查。区别离线日志和当前故障，最后给出结论和下一步建议。")
+        policy += "禁止为了演示制造故障。当前可自行决定的操作还包括所有只读查询。"
         messages = [{"role": "system", "content": SYSTEM + policy},
                     {"role": "user", "content": self.job["goal"]}]
         if hasattr(self, "context"):
@@ -360,17 +355,6 @@ class Goal:
                 return "interrupted", "已停止，没有再启动下一步。"
             try:
                 tool, args, why = decision(reply)
-                if overview and tool in ("answer", "ask"):
-                    done = {s["action"] for s in self.app.steps if s["status"] == "ok"}
-                    missing = scope - done
-                    if missing or tool == "ask":
-                        if corrections == 0 and len(self.seen) < MAX_STEPS:
-                            corrections += 1
-                            messages.append({"role":"user", "content":"直接按综合演示完成剩余核查，"
-                                             "不用追问。待核查 " + compact(sorted(missing))})
-                            continue
-                        self.job["source"] = "DeepSeek + 本机核查"
-                        return review(self, scope)
                 if tool == "ask":
                     return "blocked", why
                 if tool == "answer":
