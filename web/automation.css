@@ -21,6 +21,8 @@
 .station .automationReview{padding:13px 16px;margin:0 0 14px;background:#f1f6fd;border-left:3px solid var(--ops-blue);line-height:1.65;overflow-wrap:anywhere}
 .station .automationReview strong{font-weight:650;color:#1b5086}
 .station .automationReview p{margin:4px 0 0;white-space:pre-line}
+.station .automationReview .goalProof{font-weight:600;color:#116341}
+.station .automationReview .goalProof.missing{color:#964500}
 .station .automationComposer .automationActions{flex-wrap:wrap}
 .station .automationServices{display:flex;align-items:stretch;flex:0 1 auto}
 .station .automationService{display:flex;align-items:center;gap:10px;padding:12px 20px;border-right:1px solid var(--ops-line);min-width:178px}

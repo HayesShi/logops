@@ -17,9 +17,33 @@ function goalEvidence(step) {
   return JSON.stringify(e);
 }
 
+// Disambiguate stored metrics from the input file. The model still evaluates
+// the user's conditions and chooses when (or whether) to inspect each source.
+const dbSourceNote='\n口径说明：库里指 PostgreSQL 指标表。若满足用户条件，要用 database 的 total_rows 回答行数，不能用日志请求数代替。';
+function asksForStoredRows(text){
+  const db='(?:数据库|库里|库中|库内|入库|指标表|postgres(?:ql)?)';
+  const count='(?:几行|几条|多少|总数|行数|记录数|条数|数量)';
+  return new RegExp(db+'[^。！？\\n]{0,20}'+count+'|'+count+'[^。！？\\n]{0,16}'+db,'i').test(text);
+}
+function goalWithSources(text){
+  return asksForStoredRows(text)&&text.length+dbSourceNote.length<=360?text+dbSourceNote:text;
+}
+function originalGoal(text){
+  return text.endsWith(dbSourceNote)?text.slice(0,-dbSourceNote.length):text;
+}
+function goalAudit(job){
+  if(!job.adaptive||job.status!=='ok')return {};
+  const db=job.steps.find(s=>s.status==='ok'&&s.action==='database'&&Number.isInteger(s.evidence?.total_rows));
+  if(db)return {note:'数据库回执 · PostgreSQL 指标表共 '+db.evidence.total_rows.toLocaleString('zh-CN')+' 行 · 最近入库 '+(db.evidence.latest_day||'暂无')};
+  if(asksForStoredRows(originalGoal(job.goal))){
+    return {missing:true,note:'本次没有数据库查询回执，入库行数未核实。日志请求数不能代替指标表行数。'};
+  }
+  return {};
+}
 function goalBrief(job) {
-  return [job.goal,job.answer,...job.steps.map((s,i)=>
-    (i+1)+'. '+s.title+' ['+s.status+']\n'+s.why+'\n'+JSON.stringify(s.args)+'\n'+goalEvidence(s))].join('\n\n');
+  const audit=goalAudit(job);
+  return [originalGoal(job.goal),audit.note,audit.missing?'请以各步骤回执为准。':job.answer,...job.steps.map((s,i)=>
+    (i+1)+'. '+s.title+' ['+s.status+']\n'+s.why+'\n'+JSON.stringify(s.args)+'\n'+goalEvidence(s))].filter(Boolean).join('\n\n');
 }
 
 // Automation workbench: workflow graph, node inspector and execution history.
@@ -214,6 +238,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
   const summaryBox=add(workflowLane,'div','automationReview');
   summaryBox.hidden=true;
   const summaryHead=add(summaryBox,'strong');
+  const sourceProof=add(summaryBox,'p','goalProof');
   const summaryText=add(summaryBox,'p');
   const goalActions=add(summaryBox,'div','goalOptions');
   const download=btn('下载简报',()=>{
@@ -234,7 +259,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
   const again=btn('接着问',()=>{
     const job=graphData().workflow;
     follow=job.id;followRow.hidden=false;
-    contextText.textContent='接着上次的问题 · '+job.goal.slice(0,38);
+    contextText.textContent='接着上次的问题 · '+originalGoal(job.goal).slice(0,38);
     selectedRun=null;revising=false;question.value='';resetScope();
     question.placeholder='例如「刚才那个页面呢？单独看看下午的情况」';
     renderGraphs(true);updateControls();question.focus();
@@ -244,8 +269,13 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
     summaryBox.hidden=!job?.adaptive;
     if(summaryBox.hidden)return;
     const active=job.status==='running';
-    summaryHead.textContent=job.goal;
-    summaryText.textContent=job.answer||(active?'DeepSeek 正在根据实际结果决定下一步…':'上次运行中断，请核对已完成的步骤。');
+    const audit=goalAudit(job);
+    summaryHead.textContent=originalGoal(job.goal);
+    sourceProof.hidden=!audit.note;
+    sourceProof.textContent=audit.note||'';
+    sourceProof.classList.toggle('missing',Boolean(audit.missing));
+    summaryText.textContent=audit.missing?'可点「接着问」要求查询数据库实际行数，其他结果见下方节点。':
+      job.answer||(active?'DeepSeek 正在根据实际结果决定下一步…':'上次运行中断，请核对已完成的步骤。');
     again.hidden=active||!snapshot.ai||!canPlan();
     download.hidden=active;stop.hidden=!active||job.role!==snapshot.role;
     if(stop.dataset.id!==job.id){
@@ -394,7 +424,7 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
       taskNotice.textContent='正在提交目标…';
       updateControls();
       try{
-        const result=await api('automation',{action:'goal',q:request,allow,follow});
+        const result=await api('automation',{action:'goal',q:goalWithSources(request),allow,follow});
         if(!result.id)throw Error(result.error||'任务未启动');
         hiddenRun=snapshot.workflows[0]?.id===result.id?null:snapshot.workflows[0]?.id;
         selectedRun=null;selectedStep={lane:'workflow',index:0};
@@ -546,7 +576,11 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
       data.workflow?.source||'';
     workflowOutcome.replaceChildren();
     if(preview&&!data.historical)badge(workflowOutcome,'waiting',needsReview?'上次计划':'待确认');
-    else if(data.workflow){badge(workflowOutcome,data.workflow.status);add(workflowOutcome,'time','',duration(data.workflow.started,data.workflow.ended))}
+    else if(data.workflow){
+      if(goalAudit(data.workflow).missing)badge(workflowOutcome,'blocked','行数未核实');
+      else badge(workflowOutcome,data.workflow.status);
+      add(workflowOutcome,'time','',duration(data.workflow.started,data.workflow.ended));
+    }
     renderFlow(recoveryTimeline,recovery,'recovery');
     renderFlow(taskTimeline,workflow,'workflow');
     renderInspector(data,recovery,workflow);
@@ -623,12 +657,13 @@ window.mountAutomation = (container, api, notify, initialRequest = '') => {
       const symbol=add(job,'span','automationJobIcon');
       symbol.innerHTML=icon(item.kind==='recovery'?'Activity':'Layers');
       const title=add(job,'span');
-      add(title,'b','',item.kind==='recovery'?'Web 自动恢复':item.adaptive?item.goal.slice(0,30):'任务编排');
+      add(title,'b','',item.kind==='recovery'?'Web 自动恢复':item.adaptive?originalGoal(item.goal).slice(0,30):'任务编排');
       add(title,'small','','#'+item.id.slice(0,8));
       add(row,'td','',stamp(item.started));
       add(row,'td','automationMono',duration(item.started,item.ended));
       add(row,'td','automationMono',item.steps.filter(step=>step.status==='ok').length+'/'+item.steps.length);
-      badge(add(row,'td'),item.status);
+      if(goalAudit(item).missing)badge(add(row,'td'),'blocked','行数未核实');
+      else badge(add(row,'td'),item.status);
       const open=btn('查看',()=>{
         if(busy||running)return;
         selectedRun=item.id;
